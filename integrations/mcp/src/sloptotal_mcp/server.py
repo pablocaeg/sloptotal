@@ -141,7 +141,7 @@ async def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
                     response = await client.get(f"/api/queue/ticket/{ticket}")
     except httpx.ConnectError as e:
         hint = (
-            " Start one with: docker run -d -p 8000:8000 -v sloptotal-models:/app/models "
+            " Start one with: docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models "
             "ghcr.io/pablocaeg/sloptotal (the first start downloads about 9 GB of models), "
             "or set SLOPTOTAL_URL=https://api.sloptotal.com to use the public instance."
             if is_local(base)

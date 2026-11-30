@@ -25,7 +25,7 @@
   <img src="docs/assets/demo.gif" alt="在 sloptotal.com 上试用示例文本：校准后的总分、结论区间和每个引擎的投票" width="820">
 </p>
 
-**在线试用：** [sloptotal.com/zh](https://sloptotal.com/zh/) · **本地运行：** `docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal`
+**在线试用：** [sloptotal.com/zh](https://sloptotal.com/zh/) · **本地运行：** `docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal`
 
 > 本文是 [英文 README](README.md) 的中文版。如有出入，以英文版为准。
 
@@ -63,7 +63,7 @@
 ### Docker（最快）
 
 ```bash
-docker run -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
+docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
 打开 <http://localhost:8000>。第一次扫描会把模型（约 9 GB，见 [docs/MODELS.md](docs/MODELS.md)）下载到 `sloptotal-models` 卷里，之后启动就很快了。
@@ -71,7 +71,7 @@ docker run -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/slopto
 **在中国大陆：** Hugging Face 无法直接访问，可以用镜像下载模型：
 
 ```bash
-docker run -p 8000:8000 -e HF_ENDPOINT=https://hf-mirror.com \
+docker run -d --name sloptotal -p 8000:8000 -e HF_ENDPOINT=https://hf-mirror.com \
   -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 

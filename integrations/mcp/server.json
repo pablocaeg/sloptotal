@@ -23,7 +23,7 @@
       "environmentVariables": [
         {
           "name": "SLOPTOTAL_URL",
-          "description": "SlopTotal server to call. Default http://localhost:8000, a self-hosted server (docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal), so the text stays local. https://api.sloptotal.com sends the text to sloptotal.com.",
+          "description": "SlopTotal server to call. Default http://localhost:8000, a self-hosted server (docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal), so the text stays local. https://api.sloptotal.com sends the text to sloptotal.com.",
           "default": "http://localhost:8000",
           "format": "string",
           "isRequired": false,
@@ -57,7 +57,7 @@
       "environmentVariables": [
         {
           "name": "SLOPTOTAL_URL",
-          "description": "SlopTotal server to call. Default http://host.docker.internal:8000, a self-hosted server on this machine (docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal), so the text stays local. https://api.sloptotal.com sends the text to sloptotal.com.",
+          "description": "SlopTotal server to call. Default http://host.docker.internal:8000, a self-hosted server on this machine (docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal), so the text stays local. https://api.sloptotal.com sends the text to sloptotal.com.",
           "default": "http://host.docker.internal:8000",
           "format": "string",
           "isRequired": false,
