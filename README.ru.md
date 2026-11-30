@@ -25,7 +25,7 @@
   <img src="docs/assets/demo.gif" alt="Пример текста на sloptotal.com: откалиброванная оценка, диапазон вердикта и голос каждого движка" width="820">
 </p>
 
-**Попробовать:** [sloptotal.com/ru](https://sloptotal.com/ru/) · **Запустить у себя:** `docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal`
+**Попробовать:** [sloptotal.com/ru](https://sloptotal.com/ru/) · **Запустить у себя:** `docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal`
 
 > Это русская версия [README на английском](README.md). Если они расходятся, верна английская.
 
@@ -63,7 +63,7 @@
 ### Docker (быстрее всего)
 
 ```bash
-docker run -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
+docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
 Откройте <http://localhost:8000>. Первая проверка скачает модели (около 9 ГБ, см. [docs/MODELS.md](docs/MODELS.md)) в том `sloptotal-models`, так что следующие запуски будут быстрыми.

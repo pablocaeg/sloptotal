@@ -32,7 +32,7 @@ it publishes how accurate that is, failures included.
   <img src="docs/assets/demo.gif" alt="Trying the sample text on sloptotal.com: the calibrated score, the verdict band and every engine’s vote" width="820">
 </p>
 
-**Try it:** [sloptotal.com](https://sloptotal.com) · **Run it locally:** [one Docker command](#run-locally)
+**Try it:** [sloptotal.com](https://sloptotal.com) · **Run locally:** `docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal` ([guide](https://sloptotal.com/self-host/))
 
 <a name="quick-start"></a>
 

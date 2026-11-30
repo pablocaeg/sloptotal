@@ -25,9 +25,48 @@ Es una alternativa gratuita, de código abierto y autoalojada a detectores en l�
   <img src="docs/assets/demo.gif" alt="Un texto de ejemplo en sloptotal.com: puntuación calibrada, rango del veredicto y el voto de cada motor" width="820">
 </p>
 
-**Pruébalo:** [sloptotal.com/es](https://sloptotal.com/es/) · **Ejecútalo tú mismo:** `docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal`
+**Pruébalo:** [sloptotal.com/es](https://sloptotal.com/es/) · **Ejecútalo en local:** `docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal` ([guía](https://sloptotal.com/self-host/))
 
 > Esta es la versión en español del [README en inglés](README.md). Si no coinciden, manda la versión en inglés.
+
+<a name="inicio-rapido"></a>
+
+## Ejecutar en local
+
+Con Docker (`linux/amd64` o `linux/arm64`, Apple Silicon incluido), un solo comando:
+
+```bash
+docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
+```
+
+El primer arranque descarga unos 9 GB de modelos en el volumen `sloptotal-models`, así que los siguientes arranques son rápidos. Espera a que carguen y abre <http://localhost:8000>:
+
+```bash
+until docker logs sloptotal 2>&1 | grep -q "Model preloading complete"; do sleep 10; done
+```
+
+Comprueba que funciona (`curl -s http://localhost:8000/health` devuelve `"status":"healthy"`):
+
+```bash
+curl -s -X POST http://localhost:8000/api/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Artificial intelligence has fundamentally transformed the landscape of modern education, offering unprecedented opportunities for personalized learning. Moreover, it is important to note that these tools foster critical thinking and collaboration among students."}'
+```
+
+**Requisitos.** Unos 12 GB de RAM (los modelos cargados ocupan ~8,3 GB; ver [docs/MODELS.md](docs/MODELS.md)) y ~9 GB de disco. Sin GPU, cuenta ni clave de API.
+
+**Desde el código fuente** (Python 3.10 a 3.14):
+
+```bash
+git clone https://github.com/pablocaeg/sloptotal.git
+cd sloptotal
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+./scripts/start.sh    # o: uvicorn app.main:app --port 8000
+```
+
+Para comprobar los 23 motores: `python scripts/smoke_test.py`. Como herramienta MCP para agentes (Claude Code, Cursor, VS Code, Claude Desktop): `claude mcp add sloptotal -- uvx sloptotal-mcp` ([guía MCP](https://sloptotal.com/ai-detector-mcp/)). Uso sin internet, GPU y resolución de problemas en la [guía de autoalojamiento](https://sloptotal.com/self-host/) ([Markdown](https://sloptotal.com/self-host.md)).
 
 ## Funciones
 
@@ -57,34 +96,6 @@ Los rangos de puntuación están anclados a textos humanos. A partir de 45 punto
 **El español está soportado.** La calibración multilingüe se ha comprobado por separado en español, que forma parte del grupo «supported» (AUC de al menos 0,90 y al menos el 60 % de los textos de IA detectados con el umbral de 45), junto con el francés, el alemán, el italiano, el portugués, el neerlandés, el polaco, el ruso y el japonés. El árabe y el coreano todavía son experimentales; el hindi, el turco y el chino aún no son fiables, y el informe lo dice claramente.
 
 **Lo que no funciona.** Las redacciones en inglés de hablantes no nativos todavía se marcan más a menudo (el 15 % de las redacciones del TOEFL reciben «Probablemente IA», frente a ninguna de 88 redacciones de estudiantes estadounidenses). Por debajo de unas 80 palabras, la puntuación es una señal débil. El texto de IA pasado por un «humanizador» se detecta más o menos la mitad de las veces. Estos motores no analizan código fuente. Todos los resultados por fuente, modelo y motor están en los [hallazgos](tests/eval/slopbench/FINDINGS.md), incluido que los clasificadores que lideran el benchmark RAID caen a un AUC de 0,75 con los modelos actuales.
-
-## Inicio rápido
-
-### Docker (lo más rápido)
-
-```bash
-docker run -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
-```
-
-Abre <http://localhost:8000>. El primer análisis descarga los modelos (unos 9 GB, consulta [docs/MODELS.md](docs/MODELS.md)) en el volumen `sloptotal-models`, así que los siguientes arranques son rápidos.
-
-### Desde el código fuente
-
-Necesitas **Python 3.10+**.
-
-```bash
-git clone https://github.com/pablocaeg/sloptotal.git
-cd sloptotal
-python3.11 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-./scripts/start.sh    # o: uvicorn app.main:app --port 8000
-```
-
-Para comprobar que cada motor se carga y devuelve una puntuación:
-
-```bash
-python scripts/smoke_test.py          # por defecto, http://localhost:8000
-```
 
 ## Comprobación de sitios: ¿lo ha hecho un constructor de IA?
 
