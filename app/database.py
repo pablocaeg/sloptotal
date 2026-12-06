@@ -214,6 +214,8 @@ async def save_report_feedback(report_id: str, label: str) -> bool:
             "SELECT completed_at FROM reports WHERE id = ?", (report_id,)
         )
         row = await cursor.fetchone()
+        # Finish the read before the write (see get_db).
+        await cursor.close()
         if row is None or row["completed_at"] is None:
             raise FeedbackNotReady(report_id)
         engine_scores = json.dumps(
@@ -300,8 +302,25 @@ def cleanup_connections() -> None:
 
 @asynccontextmanager
 async def get_db():
-    """Async context manager for database connections."""
-    db = await aiosqlite.connect(DATABASE_PATH, timeout=DB_TIMEOUT)
+    """Async context manager for database connections.
+
+    The connection runs in autocommit mode: every write commits inside the
+    aiosqlite thread, in the same hop as the statement. With an implicit
+    transaction, the INSERT/UPDATE took the write lock in that thread and only
+    the next `await db.commit()` released it, which needs the event loop. The
+    engine callbacks write synchronously on the event loop thread
+    (insert_engine_result_sync, update_report_score_sync), so one of them
+    running between the two hops waited busy_timeout for a lock that only the
+    blocked loop could release: "database is locked", the loop frozen for 5 s
+    per write, and bursts that lasted minutes under load.
+
+    A write must not run while a SELECT cursor on the same connection is still
+    open (autocommit waits for the last statement to finish), so read with
+    fetchall() or close the cursor before writing.
+    """
+    db = await aiosqlite.connect(
+        DATABASE_PATH, timeout=DB_TIMEOUT, isolation_level=None
+    )
     db.row_factory = aiosqlite.Row
     try:
         await db.execute("PRAGMA foreign_keys=ON")
