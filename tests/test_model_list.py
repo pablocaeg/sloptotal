@@ -33,3 +33,21 @@ def test_model_update_inventory_covers_engine_models() -> None:
     assert not missing, (
         f"Model IDs missing from scripts/check_model_updates.py MODELS: {', '.join(missing)}"
     )
+
+
+def test_every_model_is_pinned_to_a_commit() -> None:
+    """Each engine loads its model at the commit the calibration was fitted on,
+    so new upstream weights cannot move scores without a recalibration."""
+    from app.config import MODEL_REVISIONS
+
+    root = Path(__file__).resolve().parents[1]
+    assert all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in MODEL_REVISIONS.values())
+    calls = 0
+    for source in (root / "app" / "engines").glob("*.py"):
+        text = source.read_text(encoding="utf-8")
+        for call in re.findall(r"\.from_pretrained\((.*?)\)\n", text, re.DOTALL):
+            calls += 1
+            assert "revision=" in call, (
+                f"{source.name}: from_pretrained without revision="
+            )
+    assert calls >= 20

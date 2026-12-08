@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Report drift between the locally cached model revisions and HuggingFace.
+"""Report HuggingFace models whose upstream has moved past the pinned revision.
 
 Why this exists
 ---------------
-No engine passes `revision=` to `from_pretrained`, so every cold start resolves
-each model's `main` branch to whatever is current. Models therefore update
-themselves — but silently, and only when the HF cache is cold. Two consequences:
+Every engine loads its model at the exact commit pinned in
+`app.config.MODEL_REVISIONS`, the one the calibration in app/calibration.json
+was fitted on, so an upstream re-train can no longer change scores silently.
+The flip side is that an upstream fix is never picked up on its own. This
+script makes both visible: for each pinned model it says whether upstream
+`main` still matches the pin and whether the pinned snapshot is in the local
+cache. It does not mutate anything.
 
-  * An upstream re-train can change scores with no code change and no signal,
-    which invalidates the calibration in tests/eval/ without anyone noticing.
-  * Conversely, on a warm cache (the production box bind-mounts
-    /srv/sloptotal/models) an upstream fix is never picked up at all.
-
-This script makes both visible. It does not mutate anything.
+To move a pin, change the SHA in app/config.py and re-run the SlopBench corpora
+(tests/eval/slopbench/README.md) before merging.
 
 Usage
 -----
@@ -33,22 +33,12 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# Every model any engine loads. Keep in sync with app/engines/*.
-# The three bare ids are legacy aliases that HF redirects to a canonical org.
-MODELS = [
-    "gpt2-medium",
-    "distilgpt2",
-    "roberta-base-openai-detector",
-    "FacebookAI/roberta-large",
-    "fakespot-ai/roberta-base-ai-text-detection-v1",
-    "Oxidane/tmr-ai-text-detector",
-    "ShantanuT01/BERT-tiny-RAID",
-    "MayZhou/e5-small-lora-ai-generated-detector",
-    "SuperAnnotate/ai-detector-low-fpr",
-    "desklib/ai-text-detector-v1.01",
-    "hyunseoki/ReMoDetect-deberta",
-    "Hello-SimpleAI/chatgpt-detector-roberta",
-]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app.config import MODEL_REVISIONS  # noqa: E402
+
+# Every model any engine loads, with the commit it is pinned to. The three bare
+# ids are legacy aliases that HF redirects to a canonical org.
+MODELS = list(MODEL_REVISIONS)
 
 HF_API = "https://huggingface.co/api/models/{}"
 
@@ -99,37 +89,32 @@ def main() -> int:
     root = cache_root()
     rows = []
     for model in MODELS:
+        pinned = MODEL_REVISIONS[model]
         local = local_revisions(model, root)
         sha, meta = remote_revision(model)
 
-        # A model can have several snapshot dirs (a partial earlier fetch, or
-        # tokenizer and weights resolved at different times). It is current if
-        # ANY cached snapshot matches upstream -- so report the matching one,
-        # not just the most recently touched, or the states look contradictory.
-        matching = next((r for r in local if sha and r[:12] == sha[:12]), None)
-
         if sha is None:
             state = "unreachable"
-        elif not local:
+        elif sha != pinned:
+            state = "UPSTREAM-NEWER"
+        elif pinned not in local:
             state = "not-cached"
-        elif matching:
-            state = "current"
         else:
-            state = "STALE"
+            state = "current"
 
         rows.append(
             {
                 "model": model,
                 "state": state,
-                "local": (matching or local[0])[:12] if local else None,
-                "local_snapshots": len(local),
+                "pinned": pinned[:12],
+                "cached": pinned in local,
                 "remote": sha[:12] if sha else None,
                 "remote_modified": meta if sha else None,
                 "error": None if sha else meta,
             }
         )
 
-    drift = [r for r in rows if r["state"] in ("STALE", "not-cached")]
+    drift = [r for r in rows if r["state"] == "UPSTREAM-NEWER"]
 
     if args.json:
         print(
@@ -140,27 +125,22 @@ def main() -> int:
     else:
         if not args.quiet:
             print(f"HF cache: {root}\n")
-            print(f"{'model':50} {'state':12} {'local':14} {'remote':14} modified")
+            print(f"{'model':50} {'state':15} {'pinned':14} {'upstream':14} modified")
             print("-" * 108)
             for r in rows:
-                extra = (
-                    f" (+{r['local_snapshots'] - 1} other snapshot)"
-                    if r["local_snapshots"] > 1
-                    else ""
-                )
                 print(
-                    f"{r['model'][:50]:50} {r['state']:12} "
-                    f"{str(r['local'] or '-'):14} {str(r['remote'] or '-'):14} "
-                    f"{str(r['remote_modified'] or r['error'] or '')[:10]}{extra}"
+                    f"{r['model'][:50]:50} {r['state']:15} "
+                    f"{r['pinned']:14} {str(r['remote'] or '-'):14} "
+                    f"{str(r['remote_modified'] or r['error'] or '')[:10]}"
                 )
         if drift:
             print(f"\n{len(drift)} model(s) need attention:")
             for r in drift:
                 print(f"  {r['state']:11} {r['model']}")
             print(
-                "\nAn upstream change invalidates the calibration in tests/eval/.\n"
-                "After updating, re-run the corpora and check the numbers in\n"
-                "tests/eval/FINDINGS.md still hold."
+                "\nThe app keeps loading the pinned revision. To adopt the new one,\n"
+                "change its SHA in app/config.py MODEL_REVISIONS and re-run the\n"
+                "SlopBench corpora before merging."
             )
         elif args.quiet:
             # Always emit one line in quiet mode. If "no drift" printed nothing,
@@ -168,9 +148,11 @@ def main() -> int:
             # having run at all, which is the failure we most want to notice.
             unreachable = sum(1 for r in rows if r["state"] == "unreachable")
             note = f", {unreachable} unreachable" if unreachable else ""
-            print(f"OK: {len(rows) - unreachable}/{len(rows)} models current{note}")
+            print(
+                f"OK: {len(rows) - unreachable}/{len(rows)} pins match upstream{note}"
+            )
         else:
-            print("\nAll models match their upstream main branch.")
+            print("\nEvery pin matches its upstream main branch.")
 
     return 1 if drift else 0
 
