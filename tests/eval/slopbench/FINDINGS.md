@@ -163,6 +163,21 @@ they know.
 Not fixed: non-native writers. 15% of TOEFL essays are still called "Likely
 AI", against none of 88 US 8th-grade essays.
 
+### Candidates measured in December, not adopted
+
+`wasitaigeneratedcom/tropa-mini-ai-text-detector` (Apache-2.0, a fine-tune of
+Desklib with the same cost) was scored on all of SlopBench and refitted in
+Desklib's place, both fits without the short-text term so they compare like
+for like. Leave-one-source-out, it lifts AUC from 0.942 to 0.973, "Likely AI"
+on AI text from 66.9% to 78.8% (humanized AI 56.5% to 68.4%; GLM-5.3 AUC 0.898
+to 0.976), with TOEFL essays above 45 down from 28.6% to 27.5% and the classics
+still 0 of 87. It is not adopted in 1.4.0: human texts called "Likely AI" go
+from 27 to 28 of 1,626, and the false positives move toward college essays
+(8 to 13 above 45) and ELI5 answers (0 to 3 at 55 or more), which needs its
+own decision rather than a release-day refit. Added next to Desklib instead of
+replacing it, it raises TOEFL essays at 55 or more from 16.5% to 22.0%.
+Gradient (`ShantanuT01/gradient-ai-text-detector`) is still to be scored.
+
 ## Other languages
 
 `fit_multilingual.py` fits one set of weights for every non-English language
