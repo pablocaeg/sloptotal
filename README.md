@@ -132,6 +132,8 @@ and in the [official MCP registry](https://registry.modelcontextprotocol.io/v0.1
 as `io.github.pablocaeg/sloptotal`. A real call and reply, the limits and
 every client: [sloptotal.com/ai-detector-mcp](https://sloptotal.com/ai-detector-mcp/).
 
+[![SlopTotal MCP server](https://glama.ai/mcp/servers/pablocaeg/sloptotal/badges/score.svg)](https://glama.ai/mcp/servers/pablocaeg/sloptotal)
+
 Configuration for Claude Desktop, Cursor and VS Code is in
 [integrations/mcp](integrations/mcp/README.md). Setting
 `SLOPTOTAL_URL=https://api.sloptotal.com` uses the public instance instead of a
