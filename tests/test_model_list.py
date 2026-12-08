@@ -51,3 +51,47 @@ def test_every_model_is_pinned_to_a_commit() -> None:
                 f"{source.name}: from_pretrained without revision="
             )
     assert calls >= 20
+
+
+def _check_module():
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location(
+        "check_model_updates", root / "scripts" / "check_model_updates.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_model_update_check_writes_an_issue_only_for_newer_commits(
+    tmp_path, monkeypatch
+) -> None:
+    """Dry run of the weekly workflow: no network, one model moved upstream."""
+    module = _check_module()
+    moved = "desklib/ai-text-detector-v1.01"
+    newer = "f" * 40
+
+    def fake_remote(model, timeout=30.0):
+        if model == moved:
+            return newer, "2027-01-04T10:00:00.000Z"
+        return module.MODEL_REVISIONS[model], "2025-01-01T00:00:00.000Z"
+
+    monkeypatch.setattr(module, "remote_revision", fake_remote)
+    body = tmp_path / "issue.md"
+    monkeypatch.setattr("sys.argv", ["x", "--quiet", "--issue-body", str(body)])
+    assert module.main() == 1
+    text = body.read_text(encoding="utf-8")
+    assert f"[`{moved}`](https://huggingface.co/{moved})" in text
+    assert module.MODEL_REVISIONS[moved][:12] in text and newer[:12] in text
+    assert "2027-01-04" in text
+    assert text.count("| [`") == 1
+
+    current = tmp_path / "none.md"
+    monkeypatch.setattr(
+        module,
+        "remote_revision",
+        lambda m, timeout=30.0: (module.MODEL_REVISIONS[m], None),
+    )
+    monkeypatch.setattr("sys.argv", ["x", "--quiet", "--issue-body", str(current)])
+    assert module.main() == 0
+    assert not current.exists()

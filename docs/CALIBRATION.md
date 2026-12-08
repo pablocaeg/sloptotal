@@ -105,3 +105,14 @@ Each command replaces only its own section of `app/calibration.json` and sets `v
 Run on the committed files, these three commands reproduce all three sections exactly. Only the `version` date changes.
 
 If you change an engine, a weight or the calibration, re-run the corpora and report the before and after numbers in the pull request, as [AGENTS.md](../AGENTS.md) asks.
+
+## Updating a model
+
+Every engine loads its model at the exact commit pinned in `MODEL_REVISIONS` in [`app/config.py`](../app/config.py), the commit this file was fitted on, so a new upload by a model's author cannot change scores on the next cold start. Pinned does not mean frozen: once a week [`.github/workflows/model-updates.yml`](../.github/workflows/model-updates.yml) compares every pin with the model's current `main` on Hugging Face and keeps one open issue labelled `model-update` listing each model with a newer commit, its pinned and new commit and the upstream date. `python scripts/check_model_updates.py` runs the same check locally (`--issue-body FILE` writes the issue text without opening anything).
+
+To adopt a newer commit:
+
+1. Change the model's SHA in `MODEL_REVISIONS` to the full 40-character commit.
+2. Start a local server and re-score SlopBench, its short cuts and the multilingual corpus with it (see "Reproducing it" in the [SlopBench README](../tests/eval/slopbench/README.md)), including the pre-1920 classics.
+3. If the engine's scores moved, refit with the three commands above and compare the reports with the current ones; if they did not move, the pin change alone is enough.
+4. Open a PR with the pin change, the new results files and, if refitted, `calibration.json` and the before/after numbers, as [AGENTS.md](../AGENTS.md) asks. Close the `model-update` issue once every listed model is either bumped or deliberately kept.

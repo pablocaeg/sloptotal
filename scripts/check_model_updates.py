@@ -80,10 +80,47 @@ def remote_revision(model: str, timeout: float = 30.0) -> tuple[str | None, str 
         return None, str(e)[:80]
 
 
+def issue_markdown(drift: list[dict]) -> str:
+    """The body of the «model-update» issue: one row per model whose upstream
+    main has moved past its pin."""
+    lines = [
+        "These models have a newer commit on Hugging Face than the revision "
+        "pinned in `app/config.py` (`MODEL_REVISIONS`). SlopTotal keeps loading "
+        "the pinned commit until the pin is bumped.",
+        "",
+        "| Model | Pinned | Upstream main | Upstream updated | Changes |",
+        "|---|---|---|---|---|",
+    ]
+    for r in drift:
+        model, old, new = r["model"], r["pinned_sha"], r["remote_sha"]
+        lines.append(
+            f"| [`{model}`](https://huggingface.co/{model}) | `{old[:12]}` | `{new[:12]}` "
+            f"| {str(r['remote_modified'] or '')[:10]} "
+            f"| [commits](https://huggingface.co/{model}/commits/main) |"
+        )
+    lines += [
+        "",
+        "To adopt a new revision, follow «Updating a model» in "
+        "[docs/CALIBRATION.md](../blob/master/docs/CALIBRATION.md): change the pin, "
+        "re-run the SlopBench corpora, refit if the scores moved, and open a PR "
+        "with the before/after numbers.",
+        "",
+        "Opened by `.github/workflows/model-updates.yml` "
+        "(`scripts/check_model_updates.py`).",
+    ]
+    return "\n".join(lines) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--json", action="store_true", help="emit JSON")
     ap.add_argument("--quiet", action="store_true", help="only report drift")
+    ap.add_argument(
+        "--issue-body",
+        metavar="FILE",
+        help="write a Markdown issue body listing the models with a newer upstream "
+        "commit to FILE (nothing is written when every pin is current)",
+    )
     args = ap.parse_args()
 
     root = cache_root()
@@ -107,6 +144,8 @@ def main() -> int:
                 "model": model,
                 "state": state,
                 "pinned": pinned[:12],
+                "pinned_sha": pinned,
+                "remote_sha": sha,
                 "cached": pinned in local,
                 "remote": sha[:12] if sha else None,
                 "remote_modified": meta if sha else None,
@@ -115,6 +154,8 @@ def main() -> int:
         )
 
     drift = [r for r in rows if r["state"] == "UPSTREAM-NEWER"]
+    if args.issue_body and drift:
+        Path(args.issue_body).write_text(issue_markdown(drift), encoding="utf-8")
 
     if args.json:
         print(
