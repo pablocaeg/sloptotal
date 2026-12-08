@@ -219,6 +219,19 @@ sloptotal.com voted AI or human, it separates the votes better than the score
 did before (AUC 0.78 against 0.62); votes are not ground truth and were not
 used to fit anything.
 
+Where it is weaker:
+
+- **Short texts.** The corpus texts are about 420 characters. Cut to their
+  first 200, 100 and 50 characters, the engine alone ranks AI above human text
+  with AUC 0.87, 0.74 and 0.70 (0.95 on the full texts, unrounded), and its own
+  length calibration keeps short texts low: at 200 characters it puts 11% of
+  AI text above 0.5, against 69% at full length, and no human text. Below
+  about 200 characters a Chinese "Clean" verdict says little.
+- **Mixed Chinese and English, and traditional characters**, were not measured:
+  the corpus has no mixed texts and no separate traditional-character set.
+  A text is routed to the Chinese engine only when Han characters are its main
+  script.
+
 The other 13 languages keep their status and move by at most 0.016 in AUC
 (Korean 0.862 → 0.846). The multilingual weights now go to 12 engines, the
 Chinese engine second (0.40) after ReMoDetect (0.89).
