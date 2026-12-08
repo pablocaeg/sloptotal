@@ -48,6 +48,7 @@ from app.engines.classifier_openai import ClassifierOpenAIEngine
 from app.engines.classifier_remodetect import ClassifierReMoDetectEngine
 from app.engines.classifier_superannotate import ClassifierSuperAnnotateEngine
 from app.engines.classifier_tmr import ClassifierTMREngine
+from app.engines.classifier_zh import ClassifierChineseEngine
 from app.engines.cross_perplexity import CrossPerplexityEngine
 from app.engines.diveye import DivEyeEngine
 from app.engines.fast_detectgpt import FastDetectGPTEngine
@@ -149,6 +150,7 @@ _engines = [
         "classifier_superannotate",
         ClassifierSuperAnnotateEngine(),
     ),  # RoBERTa-large, low FPR
+    ("classifier_zh", ClassifierChineseEngine()),  # XLM-R, Chinese text only
     # Tier D — GPT-2 derived statistics
     ("gltr", GLTREngine()),
     ("log_rank", LogRankEngine()),
@@ -182,6 +184,7 @@ _ENGINE_COST = {
     "classifier_fakespot": 2,
     "classifier_openai": 2,
     "classifier_chatgpt": 2,
+    "classifier_zh": 1,
     "perplexity": 2,
     "cross_perplexity": 2,
 }

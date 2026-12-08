@@ -35,6 +35,6 @@ def test_no_markdown_claims_two_gb_model_download() -> None:
 def test_readme_ram_and_download_point_at_models_doc() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "4 GB RAM is enough" not in readme
-    assert "about 9 GB of models" in readme
+    assert "about 10 GB of models" in readme
     assert "docs/MODELS.md" in readme
-    assert "8.3 GB" in readme
+    assert "9.6 GB" in readme

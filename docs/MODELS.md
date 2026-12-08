@@ -1,6 +1,6 @@
 # What each engine costs
 
-How much memory each of the 23 engines needs once its model is loaded, and how long it takes on a text of about 300
+How much memory each of the 24 engines needs once its model is loaded, and how long it takes on a text of about 300
 words, on CPU. The numbers come from [`benchmarks/bench_engine_costs.py`](../benchmarks/bench_engine_costs.py), which
 measures every engine in its own fresh process.
 
@@ -41,6 +41,7 @@ that share one GPT-2 forward pass (see below).
 | Fast-DetectGPT | `gpt2-medium` | 1,972 | 0.433 | 0.039 |
 | Binoculars | `gpt2-medium`, `distilgpt2` | 2,134 | 0.476 | < 0.001 |
 | Cross-Perplexity | `gpt2-medium`, `distilgpt2` | 2,166 | 0.469 | < 0.001 |
+| Chinese Detector | `Mike0307/ai-text-detector-zh-en` (ONNX, onnxruntime) | 1,300\* | 0.29\* (420 Chinese characters) | |
 | Linguistic Markers, Structural Analysis, Vocabulary Richness, Formulaic Patterns, Readability Uniformity, Sentiment & Hedging | none (regex and statistics) | 0 | 0.001 or less each | |
 
 ## Reading it
@@ -51,10 +52,13 @@ loaded once, so those eight together need about 2.2 GB, not eight times 1.9 GB (
 both models, measures 2.2 GB alone). Their first column of latency includes the forward pass, about 0.4 s. When the pass is
 already cached, which is the case for all but the first of them in a real report, the last column is what each one adds.
 
-**Adding it up.** One copy of every model comes to about 8.3 GB: the sum of the rows above with the GPT-2 group counted
+\* Measured separately on a Linux x86-64 server (one thread, steady resident size after loading), not
+on the M5; it runs only on Chinese text and reports a neutral 0.5 at once for any other language.
+
+**Adding it up.** One copy of every model comes to about 9.6 GB (8.3 GB before the Chinese engine was added in 1.4.0): the sum of the rows above with the GPT-2 group counted
 once (2.2 GB for the group, 0.02 + 0.11 + 0.41 + 0.41 + 0.42 + 0.41 for the small classifiers, 1.31 + 1.53 + 1.53 for the
-large ones). That is an estimate from separate measurements; it was not measured as one process, and it leaves out the
-server's own overhead. Run one after another on one thread, the 23 engines would take about 2.1 s for a 300-word text
+large ones, 1.3 for the Chinese engine). That is an estimate from separate measurements; it was not measured as one process, and it leaves out the
+server's own overhead. Run one after another on one thread, the 23 engines that run on English text would take about 2.1 s for a 300-word text
 (the classifiers add up to 1.6 s, the GPT-2 group about 0.55 s including the DistilGPT-2 pass). The server runs
 engines concurrently, so wall-clock time per report is lower.
 
@@ -79,5 +83,5 @@ pip install -r requirements.txt
 python benchmarks/bench_engine_costs.py > engine-costs.md
 ```
 
-The first run downloads every model (about 9 GB), so run it once beforehand if the download should not count. For
+The first run downloads every model (about 10 GB), so run it once beforehand if the download should not count. For
 memory figures that mean something, close other applications first, and check that the machine is not swapping.

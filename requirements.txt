@@ -20,5 +20,7 @@ beautifulsoup4==4.15.0
 # CUDA build of the same torch version afterwards (README, "NVIDIA GPU").
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.2
+# The Chinese engine (Mike0307/ai-text-detector-zh-en) publishes only ONNX weights.
+onnxruntime>=1.20
 transformers>=4.46,<6
 tokenizers>=0.21,<1

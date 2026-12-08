@@ -8,6 +8,7 @@ from transformers import (
 )
 
 from app.autoconfig import get_device
+from app.config import MODEL_REVISIONS
 from app.engines.base import (
     LARGE_MODEL_MAX_WINDOWS,
     BaseEngine,
@@ -19,6 +20,8 @@ from app.schemas import EngineResult, score_to_engine_verdict
 
 _MODEL_NAME = "SuperAnnotate/ai-detector-low-fpr"
 _BASE_NAME = "FacebookAI/roberta-large"
+_REVISION = MODEL_REVISIONS[_MODEL_NAME]
+_BASE_REVISION = MODEL_REVISIONS[_BASE_NAME]
 _model = None
 _tokenizer = None
 _lock = FairLock()
@@ -72,10 +75,12 @@ def _load_model():
             if _model is None:
                 # The repo's config.json has no model_type, so the architecture cannot be
                 # inferred from it; take the base config and load the weights over it.
-                config = AutoConfig.from_pretrained(_BASE_NAME)
-                _tokenizer = AutoTokenizer.from_pretrained(_BASE_NAME)
+                config = AutoConfig.from_pretrained(_BASE_NAME, revision=_BASE_REVISION)
+                _tokenizer = AutoTokenizer.from_pretrained(
+                    _BASE_NAME, revision=_BASE_REVISION
+                )
                 model = _SuperAnnotateDetector.from_pretrained(
-                    _MODEL_NAME, config=config
+                    _MODEL_NAME, config=config, revision=_REVISION
                 )
                 model.eval().to(get_device())
                 # Publish the model last: readers test it, so the tokenizer must

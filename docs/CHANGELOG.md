@@ -6,7 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-08
+
 ### Added
+- **Chinese is supported.** About one text in eight people check is Chinese,
+  and until now Chinese was marked unsupported. A new engine,
+  `Mike0307/ai-text-detector-zh-en` (XLM-RoBERTa-base, MIT), scores Chinese
+  text only; for every other language it reports a neutral 0.5 and the
+  calibration ignores it. On the 60 human and 90 AI Chinese texts of the
+  multilingual corpus, held out: AUC 0.761 → 0.984, AI text flagged above 45
+  34% → 92%, human text called "Likely AI" (55 or more) 1 of 60 before and
+  after, pre-1920 Chinese literature 0 of 20. Short Chinese texts (under about
+  200 characters), mixed Chinese and English, and traditional characters are
+  weaker or not yet measured (tests/eval/slopbench/FINDINGS.md). It adds
+  about 1.3 GB of RAM and 0.8 GB of download, and `onnxruntime` to the
+  requirements, since the model is published only as ONNX.
+- **Weekly check for newer models.** `.github/workflows/model-updates.yml`
+  compares every pinned model with its current commit on Hugging Face and
+  keeps one `model-update` issue listing the models that have moved.
 - **The Docker image runs on ARM.** `ghcr.io/pablocaeg/sloptotal` is now
   published for `linux/arm64` as well as `linux/amd64`, built natively on an
   arm64 runner, so Apple Silicon and ARM servers pull it without emulation.
@@ -14,6 +31,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   Cursor, VS Code and other MCP clients can call SlopTotal as a tool:
   `analyze_text`, `analyze_url` and `check_website_builder`, against a local
   server by default or `SLOPTOTAL_URL`.
+
+### Changed
+- **Every Hugging Face model is pinned** to the exact commit the calibration was
+  fitted on (`MODEL_REVISIONS` in `app/config.py`), so a new upload by a model's
+  author can no longer change scores without a recalibration. Scores are
+  unchanged: 50 SlopBench texts score identically on all engines before and
+  after. `scripts/check_model_updates.py` reports pins that upstream has moved
+  past; `docs/CALIBRATION.md` says how to bump one.
+- The multilingual calibration is refitted with the Chinese engine. The other 13
+  languages keep their status and move by at most 0.016 in held-out AUC. The
+  English and quick calibrations are unchanged.
+- `docs/THIRD_PARTY_LICENSES.md` lists the licence of every model:
+  SuperAnnotate's AGPL-style SAIPL 1.0, and no published licence for
+  ReMoDetect and the Hello-SimpleAI ChatGPT detector.
 
 ## [1.3.0] - 2026-11-03
 

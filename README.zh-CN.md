@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com/zh/"><img src="docs/assets/banner.jpg" alt="SlopTotal：开源 AI 文本检测器，在你自己的硬件上运行 23 个检测引擎" width="100%"></a>
+  <a href="https://sloptotal.com/zh/"><img src="docs/assets/banner.jpg" alt="SlopTotal：开源 AI 文本检测器，在你自己的硬件上运行 24 个检测引擎" width="100%"></a>
 </p>
 
 <p align="center">
@@ -17,7 +17,7 @@
 
 # SlopTotal
 
-**AI 生成文本的 VirusTotal。** 粘贴一段文字、上传 PDF 或 Word 文件，或者给出一个网址。23 个相互独立的 AI 检测器（神经网络分类器、统计检验和语言学启发式规则）会同时给它打分，再由一个经过校准的集成模型把这些投票合成一个结论，而且每个引擎的结果你都能逐一查看。它在你自己的 CPU 上运行，扫描的内容不会离开你的机器。
+**AI 生成文本的 VirusTotal。** 粘贴一段文字、上传 PDF 或 Word 文件，或者给出一个网址。24 个相互独立的 AI 检测器（神经网络分类器、统计检验和语言学启发式规则）会同时给它打分，再由一个经过校准的集成模型把这些投票合成一个结论，而且每个引擎的结果你都能逐一查看。它在你自己的 CPU 上运行，扫描的内容不会离开你的机器。
 
 它是 GPTZero、Originality.ai、Copyleaks、ZeroGPT 等在线 AI 检测服务的免费、可自托管的开源替代品。它给你的不是某一个模型的一个数字，而是每个模型的判断，并且公开自己的准确率，包括失败的地方。
 
@@ -31,7 +31,7 @@
 
 ## 功能
 
-- **23 个检测引擎，一个校准后的分数。** DeBERTa 和 RoBERTa 分类器、Binoculars、Fast-DetectGPT、GLTR、困惑度与突发性（burstiness）检验，以及套话识别。每个引擎完成后，结果会实时显示。
+- **24 个检测引擎，一个校准后的分数。** DeBERTa 和 RoBERTa 分类器、Binoculars、Fast-DetectGPT、GLTR、困惑度与突发性（burstiness）检验，以及套话识别。每个引擎完成后，结果会实时显示。
 - **文本、网址和文档。** 粘贴文字，扫描网页（自动提取正文），或上传 `.pdf`、`.docx`、`.txt`、`.md` 文件。
 - **网站检查：这个网站是 AI 搭的吗？** 识别 Lovable、v0、Bolt、Base44、Replit、Same 和 Emergent 在它们部署的网站里留下的痕迹，并列出每一条证据。[原理](#网站检查识别-ai-建站工具做的网站)
 - **按段落的热力图**（通过 API），看出哪些部分像 AI 写的。
@@ -54,7 +54,9 @@
 
 分数区间以人类文本为基准：45 分是人类写作中前 5% 的起点，55 分是前 2%，80 分是前 0.5%。所以“很可能是 AI”意味着 100 篇人类文本里不到 2 篇会得到这么高的分。
 
-**其他语言。** 西班牙语、法语、德语、意大利语、葡萄牙语、荷兰语、波兰语、俄语和日语已经支持（AUC 0.91 到 0.997）；阿拉伯语和韩语处于实验阶段。**中文目前还不可靠**，报告里会明确标出这一点。我们宁愿说清楚，也不愿给出一个看似精确的数字。如果你有中文的人类和 AI 文本语料，欢迎[一起改进](https://github.com/pablocaeg/sloptotal/issues)。
+**中文已经支持。** 从 1.4.0 起，SlopTotal 增加了一个专门检测中文的引擎（`Mike0307/ai-text-detector-zh-en`，XLM-RoBERTa，MIT 许可），只对中文文本运行。在语料里的 60 篇人类中文文本和 90 篇 AI 中文文本上，留出验证的 AUC 从 0.76 提高到 0.98，AI 文本被标出的比例从 34% 提高到 92%，被判为“很可能是 AI”（≥55）的人类文本仍是 60 篇中 1 篇。语料还很小，如果你有中文的人类和 AI 文本语料，欢迎[一起改进](https://github.com/pablocaeg/sloptotal/issues)。
+
+**其他语言。** 西班牙语、法语、德语、意大利语、葡萄牙语、荷兰语、波兰语、俄语、日语和中文已经支持（AUC 0.91 到 0.998）；阿拉伯语和韩语处于实验阶段；印地语和土耳其语还不可靠，报告里会明确标出这一点。
 
 **做不到的事。** 非英语母语者写的英语作文仍然比母语者更容易被标记（15% 的 TOEFL 作文被判为“很可能是 AI”，而 88 篇美国学校作文一篇都没有）。少于约 80 个词时，分数只是弱信号。经过“人性化改写”（humanizer）的 AI 文本大约只有一半能被识别。源代码不在这些引擎的能力范围内。按来源、按模型、按引擎的全部结果都在 [findings](tests/eval/slopbench/FINDINGS.md) 里，包括一个发现：在 RAID 基准上名列前茅的分类器，在当前模型上会掉到 AUC 0.75。
 
@@ -66,7 +68,7 @@
 docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
-打开 <http://localhost:8000>。第一次扫描会把模型（约 9 GB，见 [docs/MODELS.md](docs/MODELS.md)）下载到 `sloptotal-models` 卷里，之后启动就很快了。
+打开 <http://localhost:8000>。第一次扫描会把模型（约 10 GB，见 [docs/MODELS.md](docs/MODELS.md)）下载到 `sloptotal-models` 卷里，之后启动就很快了。
 
 **在中国大陆：** Hugging Face 无法直接访问，可以用镜像下载模型：
 
@@ -134,9 +136,9 @@ sloptotal.com 上的公共服务面向网页和浏览器扩展。如果需要大
 
 ## 检测引擎
 
-23 个引擎分为三类：
+24 个引擎分为三类：
 
-- **神经网络分类器（9 个）：** Desklib DeBERTa、SuperAnnotate、E5-Small、TMR、BERT-tiny RAID、ReMoDetect、ChatGPT Detector、Fakespot、OpenAI Detector。
+- **神经网络分类器（10 个）：** Desklib DeBERTa、SuperAnnotate、E5-Small、TMR、BERT-tiny RAID、ReMoDetect、ChatGPT Detector、Fakespot、OpenAI Detector、Chinese Detector（只用于中文）。
 - **统计方法（7 个）：** Log-Rank、GLTR、困惑度、交叉困惑度、Fast-DetectGPT、Binoculars、DivEye。
 - **语言学启发式规则（7 个）：** 结构分析、语言标记（“delve”“tapestry”这类 AI 偏爱的词）、套路化表达、词汇丰富度、可读性一致性、突发性、情感与模糊措辞。
 
@@ -153,7 +155,7 @@ sloptotal.com 上的公共服务面向网页和浏览器扩展。如果需要大
 
 ## 常见问题
 
-**AI 检测器可信吗？** 不能盲信。任何检测器（包括这个）都不应该成为指控的唯一证据。所以 SlopTotal 会展示全部 23 个投票、它们的一致程度，以及实测的误报率。短文本（少于约 80 个词）和经过大量修改的 AI 文本，对所有检测器来说都不可靠。
+**AI 检测器可信吗？** 不能盲信。任何检测器（包括这个）都不应该成为指控的唯一证据。所以 SlopTotal 会展示全部 24 个投票、它们的一致程度，以及实测的误报率。短文本（少于约 80 个词）和经过大量修改的 AI 文本，对所有检测器来说都不可靠。
 
 **能检测 ChatGPT、Claude、DeepSeek、通义千问、Kimi 吗？** SlopBench 的 AI 文本来自 14 个当前模型，其中包括 DeepSeek、通义千问（Qwen）、Kimi、智谱 GLM、Claude、GPT、Gemma、Llama、Mistral 和 Grok。新模型只要和这些模型有共同的特征，就能被覆盖；用[评测工具](tests/eval/)可以测量任何你关心的模型。
 

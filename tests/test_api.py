@@ -26,7 +26,7 @@ def test_engines_endpoint_lists_all_engines(client):
     assert r.status_code == 200
     body = r.json()
     engines = body["engines"] if isinstance(body, dict) else body
-    assert len(engines) == 23
+    assert len(engines) == 24
 
 
 @pytest.mark.parametrize("path", ["/api/analyze", "/api/quick-score"])
@@ -111,7 +111,7 @@ def test_health(client):
     r = client.get("/health")
 
     assert r.status_code == 200
-    assert r.json()["engines"]["total"] == 23
+    assert r.json()["engines"]["total"] == 24
     assert r.json()["engines"]["loaded"] == 2
     assert r.json()["engines"]["failed"] == ["classifier_superannotate"]
 
