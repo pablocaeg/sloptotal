@@ -126,3 +126,21 @@ def test_a_thai_text_is_not_held_back_as_a_short_text():
     repeated, _, _ = calibrated_score(_all(0.5), " ".join([paragraph] * 6))
 
     assert once == repeated
+
+
+def test_the_chinese_engine_only_moves_chinese_scores():
+    """classifier_zh is ignored outside Chinese, whatever it reports."""
+    from tests.test_engine_order import CHINESE, SPANISH
+
+    base = {key: 0.6 for key, _ in _engines}
+    for text in (SPANISH, AI_TEXT):
+        low, _, _ = calibrated_score({**base, "classifier_zh": 0.01}, text)
+        high, _, _ = calibrated_score({**base, "classifier_zh": 0.99}, text)
+        assert low == high
+    low, _, lang = calibrated_score({**base, "classifier_zh": 0.01}, CHINESE)
+    high, _, _ = calibrated_score({**base, "classifier_zh": 0.99}, CHINESE)
+    assert lang == "zh" and high > low
+
+
+def test_chinese_is_supported():
+    assert language_support("zh") == "supported"

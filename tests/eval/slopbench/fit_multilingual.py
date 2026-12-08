@@ -55,7 +55,9 @@ def main() -> None:
     for r in rows:
         r["y"] = 1 if r["label"] == "ai" else 0
         r["source"] = f"{r['lang']}:{r['label']}"
-    engines = sorted({e for r in rows for e in r["engines"]})
+    # Every registered engine; one missing from a row (the Chinese engine on other
+    # languages) counts as 0.5, as it does in production.
+    engines = sorted(ENGINE_KEYS)
     X, y = matrix(rows, engines), np.array([r["y"] for r in rows], float)
     lang = np.array([r["lang"] for r in rows])
     deepseek = np.array([r["label"] == "human" or "deepseek" in r["model"] for r in rows])

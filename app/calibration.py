@@ -28,6 +28,14 @@ CALIBRATION_VERSION = hashlib.sha256(
 SHORT_TEXT_WORDS = 80
 UNCERTAIN = (35.0, 65.0)
 CONFIDENT = (15.0, 80.0)
+# Engines that only score one language. On any other language their score is
+# ignored (counted as 0.5, which adds nothing), so they never move the score of
+# a text they were not run on and the report never waits for them.
+LANGUAGE_ONLY = {"classifier_zh": "zh"}
+
+
+def _applies(key: str, lang: str) -> bool:
+    return LANGUAGE_ONLY.get(key, lang) == lang
 
 
 def _logit(p: float) -> float:
@@ -59,9 +67,12 @@ def scoring_engines(text: str) -> frozenset[str]:
     Every other engine has a weight of 0 in the fit, so once these have
     reported the overall score is final.
     """
-    section = "english" if detect_language(text) == "en" else "multilingual"
+    lang = detect_language(text)
+    section = "english" if lang == "en" else "multilingual"
     weights = _CALIBRATION[section]["weights"]
-    return frozenset(key for key, weight in weights.items() if weight > 0)
+    return frozenset(
+        key for key, weight in weights.items() if weight > 0 and _applies(key, lang)
+    )
 
 
 def score_range(engine_scores: dict[str, float], text: str) -> tuple[float, float]:
@@ -109,6 +120,7 @@ def calibrated_score(
     """
     lang = detect_language(text)
     words = count_words(text)
+    engine_scores = {k: v for k, v in engine_scores.items() if _applies(k, lang)}
     if lang == "en":
         english = _CALIBRATION["english"]
         z = _weighted(english, engine_scores)

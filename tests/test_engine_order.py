@@ -18,6 +18,10 @@ SPANISH = (
     "vecinos dijeron que nadie les había preguntado nada sobre esa decisión, que se "
     "tomó muy deprisa y sin avisarles con tiempo, aunque afectaba a todo el barrio."
 )
+CHINESE = (
+    "市议会经过几个月的讨论后通过了这项计划，但附近的居民说，从来没有人就这个决定征求过他们的意见。"
+    "他们认为决定做得太匆忙，也没有提前通知，尽管它影响到整个街区的生活。"
+)
 
 
 @pytest.mark.parametrize("text", [AI_TEXT, SPANISH], ids=["english", "spanish"])
@@ -35,7 +39,9 @@ def test_scoring_engines_are_the_weighted_ones_for_the_language():
         k for k, w in _CALIBRATION["multilingual"]["weights"].items() if w > 0
     }
     assert scoring_engines(AI_TEXT) == english
-    assert scoring_engines(SPANISH) == multilingual
+    # The Chinese engine only scores Chinese: on Spanish it never holds the score.
+    assert scoring_engines(SPANISH) == multilingual - {"classifier_zh"}
+    assert "classifier_zh" in scoring_engines(CHINESE)
     assert scoring_engines(AI_TEXT) <= {key for key, _ in _engines}
 
 

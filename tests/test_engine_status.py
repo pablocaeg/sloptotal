@@ -49,7 +49,7 @@ def test_preload_marks_every_preloaded_engine_by_its_real_key(preload):
     status = preload()
     engine_keys = {key for key, _, _ in get_engine_list()}
 
-    assert len(status) == 11
+    assert len(status) == 12
     assert set(status) <= engine_keys
     assert all(state["state"] == "loaded" for state in status.values())
 
@@ -62,7 +62,7 @@ def test_a_failing_loader_is_reported_and_does_not_stop_the_others(preload):
         "error": "download failed",
     }
     assert get_health_summary() == {
-        "loaded": 10,
+        "loaded": 11,
         "failed": ["classifier_superannotate"],
     }
 

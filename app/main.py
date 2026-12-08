@@ -163,6 +163,7 @@ def _preload_models():
                 "app.engines.classifier_superannotate",
                 "_load_model",
             ),
+            ("Chinese XLM-R", "app.engines.classifier_zh", "_load_model"),
         ]
 
         import importlib
@@ -177,7 +178,7 @@ def _preload_models():
                 mark_failed(module_path.rsplit(".", 1)[1], e)
                 log.warning(f"{name} preload failed: {e}")
 
-        log.info("Model preloading complete — 23 engines ready")
+        log.info("Model preloading complete — 24 engines ready")
         if not _quiet():
             log.info(STAR_LINE)
 

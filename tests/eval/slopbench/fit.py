@@ -53,6 +53,7 @@ ENGINE_KEYS = {
     "Log-Rank": "log_rank", "DivEye": "diveye", "Burstiness": "burstiness", "Linguistic Markers": "linguistic",
     "Structural Analysis": "structural", "Vocabulary Richness": "vocabulary", "Formulaic Patterns": "formulaic",
     "Readability Uniformity": "readability", "Sentiment & Hedging": "sentiment",
+    "Chinese Detector": "classifier_zh",
 }
 
 
@@ -166,7 +167,9 @@ def main() -> None:
     full = [r for r in rows if r["y"] is not None and "cut" not in r]
     cut = [r for r in rows if r["y"] is not None and "cut" in r]
     grey = [r for r in rows if r["y"] is None]
-    engines = sorted({e for r in full for e in r["engines"]})
+    # Every registered engine; one missing from a row (the Chinese engine on other
+    # languages) counts as 0.5, as it does in production.
+    engines = sorted(ENGINE_KEYS)
 
     X, y = matrix(full, engines), np.array([r["y"] for r in full], float)
     words = np.array([r.get("words", 300) for r in full], float)

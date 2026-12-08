@@ -51,6 +51,7 @@ MODEL_REVISIONS = {
     "desklib/ai-text-detector-v1.01": "5fdea974cd4287c61674951ec78803aa274e2fb7",
     "hyunseoki/ReMoDetect-deberta": "82bd1c9151352cf1f3221d491c63f138bfa319af",
     "Hello-SimpleAI/chatgpt-detector-roberta": "d2b342c61775d5dd0221808a79983ed3b86ffd86",
+    "Mike0307/ai-text-detector-zh-en": "dacee250b0f45b2aaed394bb20ca36da34f1f2e3",
 }
 
 # Verdict band boundaries, set from the measured score distributions rather than

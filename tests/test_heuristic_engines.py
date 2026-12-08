@@ -41,3 +41,19 @@ def test_engine_returns_valid_result(engine_cls, text):
 def test_stock_phrases_score_higher_than_plain_prose(engine_cls):
     engine = engine_cls()
     assert engine.analyze(AI_TEXT).score > engine.analyze(HUMAN_TEXT).score
+
+
+def test_the_chinese_engine_does_not_run_on_other_languages(monkeypatch):
+    """Outside Chinese it reports a neutral 0.5 and never loads its model."""
+    from app.engines import classifier_zh
+
+    def boom():
+        raise AssertionError("model loaded for a non-Chinese text")
+
+    monkeypatch.setattr(classifier_zh, "_load_model", boom)
+    result = classifier_zh.ClassifierChineseEngine().analyze(
+        "The council approved the plan after months of debate, and residents "
+        "said nobody had asked them about it."
+    )
+    assert result.score == 0.5
+    assert "Chinese text only" in result.details
