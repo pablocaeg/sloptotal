@@ -104,7 +104,7 @@ docs: update API endpoint documentation
 ## Architecture Overview
 
 ```
-app/           FastAPI backend: 23 engines, ensemble, site fingerprints, API
+app/           FastAPI backend: 24 engines, ensemble, site fingerprints, API
 web/           Web UI served by the backend (Jinja2 + vanilla JS)
 tests/         Unit tests; tests/eval/ holds the accuracy harness
 scripts/       End-to-end smoke test and model drift check

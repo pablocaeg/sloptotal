@@ -18,8 +18,8 @@ curl -s -X POST http://localhost:8000/api/analyze -H "Content-Type: application/
 - The image is built for `linux/amd64` and `linux/arm64` (Apple Silicon
   included). Without Docker, install from source: Python 3.10 to 3.14, `pip install -r
   requirements.txt`, `./scripts/start.sh`. It also listens on port 8000.
-- The first start downloads about 9 GB of models; loaded they take about
-  8.3 GB of RAM. No GPU, key or account is needed.
+- The first start downloads about 10 GB of models; loaded they take about
+  9.6 GB of RAM. No GPU, key or account is needed.
 - `POST /api/analyze` takes `text` (50+ characters) or `url`. 200 is the
   report (`overall_score` 0-100, `overall_verdict`, `engine_results`). 202 is
   a queue ticket: poll `GET /api/queue/ticket/{ticket_id}`. 429: wait
@@ -37,7 +37,7 @@ curl -s -X POST http://localhost:8000/api/analyze -H "Content-Type: application/
 
 ## What this is
 
-SlopTotal is a self-hosted AI text detector: 23 engines (neural classifiers,
+SlopTotal is a self-hosted AI text detector: 24 engines (neural classifiers,
 statistical tests on GPT-2, linguistic heuristics) run in parallel and a
 calibrated ensemble turns them into one score. It also checks whether a website
 was built with an AI app builder. FastAPI backend, Jinja2 + vanilla JS UI, SQLite.
@@ -68,8 +68,8 @@ benchmarks/              speed and load scripts
 pip install -r requirements-dev.txt
 pytest -q                                  # ~7 s, no downloads
 ruff check app tests scripts && ruff format --check app tests scripts
-uvicorn app.main:app --port 8000           # first run downloads ~9 GB of models
-python scripts/smoke_test.py               # every route, all 23 engines, live
+uvicorn app.main:app --port 8000           # first run downloads ~10 GB of models
+python scripts/smoke_test.py               # every route, all 24 engines, live
 ```
 
 ## Rules that are not obvious from the code

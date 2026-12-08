@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: open-source AI text detector that runs 23 detection engines on your own hardware" width="100%"></a>
+  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: open-source AI text detector that runs 24 detection engines on your own hardware" width="100%"></a>
 </p>
 
 <p align="center">
@@ -46,7 +46,7 @@ Docker (x86-64 or ARM, Apple Silicon included), one command:
 docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
-The first start downloads about 9 GB of models into the `sloptotal-models`
+The first start downloads about 10 GB of models into the `sloptotal-models`
 volume, so later starts are quick. Wait until the log says they are loaded,
 then open <http://localhost:8000>:
 
@@ -66,8 +66,8 @@ It returns a JSON report: `overall_score` (0-100), `overall_verdict` and the
 23 `engine_results`. `curl -s http://localhost:8000/health` returns
 `"status":"healthy"`.
 
-**Requirements.** About 12 GB of RAM (the loaded models take about 8.3 GB, an
-estimate; see [docs/MODELS.md](docs/MODELS.md)) and about 9 GB of disk. No GPU,
+**Requirements.** About 12 GB of RAM (the loaded models take about 9.6 GB, an
+estimate; see [docs/MODELS.md](docs/MODELS.md)) and about 10 GB of disk. No GPU,
 account or API key. The image is built for `linux/amd64` and `linux/arm64`, so
 it runs natively on Apple Silicon and ARM servers such as AWS Graviton.
 
@@ -83,7 +83,7 @@ pip install -r requirements.txt
 ```
 
 Models go to `~/.cache/huggingface` unless `HF_HOME` is set.
-`python scripts/smoke_test.py` then checks every route and all 23 engines.
+`python scripts/smoke_test.py` then checks every route and all 24 engines.
 To build the image yourself: `docker compose -f docker/docker-compose.yml up -d`.
 
 The Docker image uses CPU-only PyTorch; for an NVIDIA GPU, install from source
@@ -98,7 +98,7 @@ Installing SlopTotal for a user, or calling it as a tool:
 1. `docker --version`. With Docker (x86-64 or arm64): use the Docker command
    above. With no Docker: install from source.
 2. Start it, then wait for `Model preloading complete` in the log (the loop
-   above). The first start takes minutes: it downloads about 9 GB.
+   above). The first start takes minutes: it downloads about 10 GB.
 3. Check it with the `curl` above. Any JSON with `overall_score` and
    `"engines_total": 23` means it works.
 4. Call `POST /api/analyze` with `{"text": "..."}` (50 characters or more) or
@@ -146,7 +146,7 @@ star; `SLOPTOTAL_QUIET=1` drops it. API responses never carry it.
 
 ## Features
 
-- **23 detection engines, one calibrated score.** DeBERTa and RoBERTa
+- **24 detection engines, one calibrated score.** DeBERTa and RoBERTa
   classifiers, Binoculars, Fast-DetectGPT, GLTR, perplexity and burstiness
   tests, and stock-phrase heuristics. Results stream in as each engine finishes.
 - **Text, URLs and documents.** Paste text, scan a web page (main content is
@@ -160,7 +160,7 @@ star; `SLOPTOTAL_QUIET=1` drops it. API responses never carry it.
 - **Private by default.** Self-hosted, no third-party AI APIs, no tracking,
   reports deleted after 30 days.
 - **CPU-only is fine.** Auto-detects your hardware; a GPU is optional. Loaded
-  models need about 8.3 GB of RAM (an estimate; see
+  models need about 9.6 GB of RAM (an estimate; see
   [docs/MODELS.md](docs/MODELS.md)).
 - **JSON API and a [Chrome extension](https://github.com/pablocaeg/sloptotal-extension)**
   that marks AI-looking results in Google Search and LinkedIn.
@@ -188,8 +188,8 @@ human writing begins, 55 the top 2%, 80 the top 0.5%. So "Likely AI" means
 fewer than 2 in 100 human texts score this high.
 
 **Other languages.** Spanish, French, German, Italian, Portuguese, Dutch,
-Polish, Russian and Japanese are supported (AUC 0.91 to 0.997); Arabic and
-Korean are experimental; Hindi, Turkish and Chinese are not reliable yet, and
+Polish, Russian, Japanese and Chinese are supported (AUC 0.91 to 0.998);
+Arabic and Korean are experimental; Hindi and Turkish are not reliable yet, and
 the report says so.
 
 **What does not work.** Essays by non-native English writers are still flagged
@@ -298,6 +298,7 @@ Every engine links to its page on sloptotal.com, which carries its measured scor
 | [ChatGPT Detector](https://sloptotal.com/engines/chatgpt-detector/) | RoBERTa-base (125M) | 0.829 | ChatGPT-specific |
 | [Fakespot](https://sloptotal.com/engines/fakespot/) | RoBERTa-base (125M) | 0.999 | Accurate on modern text, but +0.533 bias on pre-1920 prose |
 | [OpenAI Detector](https://sloptotal.com/engines/openai-detector/) | RoBERTa-base (125M) | 0.771 | The 2019 GPT-2 detector; weaker on modern LLMs |
+| Chinese Detector | XLM-RoBERTa-base (278M) | 0.926 (Chinese) | Scores Chinese text only; ignored in other languages |
 
 ### Statistical Methods
 
@@ -337,9 +338,9 @@ explains each field in the JSON and how to regenerate it.
 1. **Weights from a fit, not by hand.** Each engine's score is turned into
    log-odds and weighted by the model, with weights kept non-negative. An engine
    earns weight only for what it adds once the others are known, so engines that
-   fail together do not count twice. In English, 8 of the 23 engines carry
+   fail together do not count twice. In English, 8 of the 24 engines carry
    weight (Structural, Desklib, Fakespot, SuperAnnotate, Formulaic, Readability,
-   Binoculars and Burstiness). The other 15 add nothing on top of them, and every
+   Binoculars and Burstiness). The other 16 add nothing on top of them, and every
    one is still shown in the report.
 2. **Bands set on human text.** The output is mapped so that 45 is where the top
    5% of human texts begin, 55 the top 2% and 80 the top 0.5%.
@@ -348,9 +349,9 @@ explains each field in the JSON and how to regenerate it.
    Scripts written without spaces (Chinese, Japanese, Thai and others) skip it.
 4. **Other languages.** A separate fit with a per-language offset, placed so 5%
    of human text scores above 45, and a support status: supported for German,
-   Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese and Russian;
-   experimental for Arabic and Korean; not yet reliable for Hindi, Turkish and
-   Chinese.
+   Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese, Russian and
+   Chinese; experimental for Arabic and Korean; not yet reliable for Hindi and
+   Turkish.
 5. **Confidence from the score.** Low under 80 words, in a language that is not
    yet reliable, or between 35 and 65; medium in an experimental language or
    between 15 and 80; high otherwise.
@@ -371,7 +372,7 @@ can be overridden with environment variables; see [`.env.example`](.env.example)
 | Performance | 16 GB or more | 6+ cores | CUDA optional | Pool replicas, max throughput |
 
 Profiles change workers and replicas, not which engines run. Every profile loads
-all models: about 8.3 GB of RAM once loaded (an estimate) and about 9 GB on
+all models: about 9.6 GB of RAM once loaded (an estimate) and about 10 GB on
 disk. Per-engine memory and latency, measured on one machine, are in
 [docs/MODELS.md](docs/MODELS.md).
 

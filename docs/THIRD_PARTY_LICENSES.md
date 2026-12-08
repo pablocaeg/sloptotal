@@ -23,6 +23,7 @@ published on each model's Hugging Face page, checked on 2026-12-08:
 | BERT-tiny RAID | [`ShantanuT01/BERT-tiny-RAID`](https://huggingface.co/ShantanuT01/BERT-tiny-RAID) | MIT |
 | OpenAI Detector | [`openai-community/roberta-base-openai-detector`](https://huggingface.co/openai-community/roberta-base-openai-detector) | MIT |
 | Perplexity, Binoculars, Fast-DetectGPT, GLTR, Log-Rank, DivEye, Burstiness | [`openai-community/gpt2-medium`](https://huggingface.co/openai-community/gpt2-medium) | MIT |
+| Chinese Detector | [`Mike0307/ai-text-detector-zh-en`](https://huggingface.co/Mike0307/ai-text-detector-zh-en) | MIT |
 | Cross-Perplexity, Binoculars | [`distilbert/distilgpt2`](https://huggingface.co/distilbert/distilgpt2) | Apache-2.0 |
 
 ### SuperAnnotate AI Public License (SAIPL) 1.0

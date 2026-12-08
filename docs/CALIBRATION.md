@@ -55,11 +55,11 @@ The four edges are the middle four knots in `band_knots`. The first knot is 6 be
 
 Text that is not English uses `multilingual`. It has the same weighted sum, with these differences:
 
-- **One set of `weights` and one `intercept` for every language.** The English weights do not carry over: ReMoDetect is the only classifier that keeps working across scripts, and it has by far the largest weight here. 11 of the 23 engines have weight.
+- **One set of `weights` and one `intercept` for every language.** The English weights do not carry over: ReMoDetect is the only classifier that keeps working across scripts, and it has by far the largest weight here, followed by the Chinese engine, which scores only Chinese text and is ignored for every other language (`LANGUAGE_ONLY` in `app/calibration.py`). 12 of the 24 engines have weight.
 - **`languages`** has an entry per language with an `offset` and a `status`. The same quality of text lands in a different place on the scale in each language, so the language's offset is added to `z`. Each offset is chosen so that about 5% of that language's human text scores above 45.
 - **`default_offset`** is the median of the per-language offsets. It is used for any language not listed.
 - **`status`** says how far to trust a language, from 5-fold cross-validation inside that language. `supported` needs an AUC of at least 0.90 and at least 60% of AI text caught at 45. `experimental` needs an AUC of at least 0.80. Anything lower is `unsupported`. A language not listed at all is `unsupported`. The current statuses are in the README's [Scoring](../README.md#scoring) section.
-- **`short_alpha` and `short_ref_words`** handle short texts. Below `short_ref_words` (150) words, `short_alpha * (1/words - 1/short_ref_words)` is subtracted from `z`. With the current `short_alpha` of 81.9 that is 1.09 at 50 words and 0.27 at 100, and nothing from 150 words up. `short_alpha` is fitted so that about 5% of short human text still lands above 45. Scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) skip it.
+- **`short_alpha` and `short_ref_words`** handle short texts. Below `short_ref_words` (150) words, `short_alpha * (1/words - 1/short_ref_words)` is subtracted from `z`. With the current `short_alpha` of 82.6 that is 1.10 at 50 words and 0.28 at 100, and nothing from 150 words up. `short_alpha` is fitted so that about 5% of short human text still lands above 45. Scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) skip it.
 - **The score is `100 / (1 + e^-z)`.** There are no `band_knots`. The offset puts the 45 edge in the right place for each language, but the other edges are not set separately.
 
 ## The quick section

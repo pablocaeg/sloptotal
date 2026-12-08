@@ -184,19 +184,51 @@ only classifier that keeps working across scripts.
 
 | Status | Languages |
 |---|---|
-| Supported (AUC ≥ 0.90, at least 60% of AI flagged) | German, Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese, Russian |
+| Supported (AUC ≥ 0.90, at least 60% of AI flagged) | German, Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese, Russian, Chinese (since December) |
 | Experimental (AUC ≥ 0.80) | Arabic, Korean |
-| Unsupported | Hindi (0.54), Turkish (0.79), Chinese (0.76) |
+| Unsupported | Hindi (0.53), Turkish (0.78) |
 
 The report states the language it scored and its status, and never reports
 more than low confidence for an unsupported language.
+
+### Chinese (December 2026)
+
+About one text in eight checked on sloptotal.com is Chinese, and Chinese was
+unsupported (AUC 0.76). The Chinese engine, `Mike0307/ai-text-detector-zh-en`
+(XLM-RoBERTa-base fine-tuned on Chinese and English, MIT), scores Chinese text
+only; elsewhere it reports 0.5 and the calibration ignores it. On the same 60
+human and 90 AI Chinese texts, refitted with the same method (five-fold within
+each language):
+
+| Chinese | Before | After |
+|---|---|---|
+| AUC | 0.761 | **0.984** |
+| AI flagged (>45) | 34% | **92%** |
+| Human flagged (>45) | 7% | 5% |
+| Human called AI (≥55) | 1 of 60 | 1 of 60 |
+| Pre-1920 literature called AI (≥55) | 0 of 20 | 0 of 20 |
+| Other models flagged, fitted on DeepSeek only | 44% | **90%** |
+
+On its own the engine averages 0.001 on Chinese literature and 0.010 on
+Chinese Wikipedia, 0.78 on DeepSeek text and 0.71 on the four newer model
+families, but catches only 7 of 20 of the 2023 SemEval ChatGPT and davinci
+texts. Its training data is not public, so overlap with these sources cannot
+be ruled out; its card reports AUC 0.971 on an out-of-distribution Chinese set
+(DetectRL-X). As a noisy secondary check, on 443 Chinese texts that users of
+sloptotal.com voted AI or human, it separates the votes better than the score
+did before (AUC 0.78 against 0.62); votes are not ground truth and were not
+used to fit anything.
+
+The other 13 languages keep their status and move by at most 0.016 in AUC
+(Korean 0.862 → 0.846). The multilingual weights now go to 12 engines, the
+Chinese engine second (0.40) after ReMoDetect (0.89).
 
 ### Short texts in other languages
 
 The English length pull does not apply to other languages, and short
 non-English text was flagged too often: cut to 50 words, a fifth of French,
 Spanish, German, Italian and Portuguese human texts scored above 45. Below
-150 words the score now subtracts `81.9 * (1/words - 1/150)` from the
+150 words the score now subtracts `82.6 * (1/words - 1/150)` from the
 log-odds, fitted on 352 texts cut to 50 and 100 words so that about 5% of
 short human text still lands above 45:
 

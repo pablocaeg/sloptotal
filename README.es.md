@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com/es/"><img src="docs/assets/banner.jpg" alt="SlopTotal: detector de texto generado por IA, de código abierto, con 23 motores que se ejecutan en tu propio equipo" width="100%"></a>
+  <a href="https://sloptotal.com/es/"><img src="docs/assets/banner.jpg" alt="SlopTotal: detector de texto generado por IA, de código abierto, con 24 motores que se ejecutan en tu propio equipo" width="100%"></a>
 </p>
 
 <p align="center">
@@ -39,7 +39,7 @@ Con Docker (`linux/amd64` o `linux/arm64`, Apple Silicon incluido), un solo coma
 docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
-El primer arranque descarga unos 9 GB de modelos en el volumen `sloptotal-models`, así que los siguientes arranques son rápidos. Espera a que carguen y abre <http://localhost:8000>:
+El primer arranque descarga unos 10 GB de modelos en el volumen `sloptotal-models`, así que los siguientes arranques son rápidos. Espera a que carguen y abre <http://localhost:8000>:
 
 ```bash
 until docker logs sloptotal 2>&1 | grep -q "Model preloading complete"; do sleep 10; done
@@ -53,7 +53,7 @@ curl -s -X POST http://localhost:8000/api/analyze \
   -d '{"text": "Artificial intelligence has fundamentally transformed the landscape of modern education, offering unprecedented opportunities for personalized learning. Moreover, it is important to note that these tools foster critical thinking and collaboration among students."}'
 ```
 
-**Requisitos.** Unos 12 GB de RAM (los modelos cargados ocupan ~8,3 GB; ver [docs/MODELS.md](docs/MODELS.md)) y ~9 GB de disco. Sin GPU, cuenta ni clave de API.
+**Requisitos.** Unos 12 GB de RAM (los modelos cargados ocupan ~9,6 GB; ver [docs/MODELS.md](docs/MODELS.md)) y ~10 GB de disco. Sin GPU, cuenta ni clave de API.
 
 **Desde el código fuente** (Python 3.10 a 3.14):
 
@@ -66,11 +66,11 @@ pip install -r requirements.txt
 ./scripts/start.sh    # o: uvicorn app.main:app --port 8000
 ```
 
-Para comprobar los 23 motores: `python scripts/smoke_test.py`. Como herramienta MCP para agentes (Claude Code, Cursor, VS Code, Claude Desktop): `claude mcp add sloptotal -- uvx sloptotal-mcp` ([guía MCP](https://sloptotal.com/ai-detector-mcp/)). Uso sin internet, GPU y resolución de problemas en la [guía de autoalojamiento](https://sloptotal.com/self-host/) ([Markdown](https://sloptotal.com/self-host.md)).
+Para comprobar los 24 motores: `python scripts/smoke_test.py`. Como herramienta MCP para agentes (Claude Code, Cursor, VS Code, Claude Desktop): `claude mcp add sloptotal -- uvx sloptotal-mcp` ([guía MCP](https://sloptotal.com/ai-detector-mcp/)). Uso sin internet, GPU y resolución de problemas en la [guía de autoalojamiento](https://sloptotal.com/self-host/) ([Markdown](https://sloptotal.com/self-host.md)).
 
 ## Funciones
 
-- **23 motores de detección, una puntuación calibrada.** Clasificadores DeBERTa y RoBERTa, Binoculars, Fast-DetectGPT, GLTR, pruebas de perplejidad y de *burstiness* (variabilidad), y búsqueda de frases hechas. Los resultados aparecen a medida que cada motor termina.
+- **24 motores de detección, una puntuación calibrada.** Clasificadores DeBERTa y RoBERTa, Binoculars, Fast-DetectGPT, GLTR, pruebas de perplejidad y de *burstiness* (variabilidad), y búsqueda de frases hechas. Los resultados aparecen a medida que cada motor termina.
 - **Texto, enlaces y documentos.** Pega un texto, analiza una página web (el texto principal se extrae automáticamente) o sube un `.pdf`, `.docx`, `.txt` o `.md`.
 - **Comprobación de sitios: ¿lo ha hecho una IA?** Encuentra las huellas que Lovable, v0, Bolt, Base44, Replit, Same y Emergent dejan en los sitios que despliegan, y muestra la prueba de cada una. [Cómo funciona](#comprobación-de-sitios-lo-ha-hecho-un-constructor-de-ia)
 - **Mapa de calor por párrafos** a través de la API: muestra qué partes del texto parecen de IA.
@@ -93,7 +93,7 @@ La mayoría de los detectores publican un porcentaje de precisión sin decir sob
 
 Los rangos de puntuación están anclados a textos humanos. A partir de 45 puntos empieza el 5 % de los textos humanos más «sospechosos», a partir de 55 el 2 % y a partir de 80 el 0,5 %. Es decir, «Probablemente IA» significa que menos de 2 de cada 100 textos humanos reciben esa puntuación.
 
-**El español está soportado.** La calibración multilingüe se ha comprobado por separado en español, que forma parte del grupo «supported» (AUC de al menos 0,90 y al menos el 60 % de los textos de IA detectados con el umbral de 45), junto con el francés, el alemán, el italiano, el portugués, el neerlandés, el polaco, el ruso y el japonés. El árabe y el coreano todavía son experimentales; el hindi, el turco y el chino aún no son fiables, y el informe lo dice claramente.
+**El español está soportado.** La calibración multilingüe se ha comprobado por separado en español, que forma parte del grupo «supported» (AUC de al menos 0,90 y al menos el 60 % de los textos de IA detectados con el umbral de 45), junto con el francés, el alemán, el italiano, el portugués, el neerlandés, el polaco, el ruso, el japonés y el chino. El árabe y el coreano todavía son experimentales; el hindi y el turco aún no son fiables, y el informe lo dice claramente.
 
 **Lo que no funciona.** Las redacciones en inglés de hablantes no nativos todavía se marcan más a menudo (el 15 % de las redacciones del TOEFL reciben «Probablemente IA», frente a ninguna de 88 redacciones de estudiantes estadounidenses). Por debajo de unas 80 palabras, la puntuación es una señal débil. El texto de IA pasado por un «humanizador» se detecta más o menos la mitad de las veces. Estos motores no analizan código fuente. Todos los resultados por fuente, modelo y motor están en los [hallazgos](tests/eval/slopbench/FINDINGS.md), incluido que los clasificadores que lideran el benchmark RAID caen a un AUC de 0,75 con los modelos actuales.
 
@@ -136,9 +136,9 @@ El servicio público de sloptotal.com está pensado para la web y la extensión.
 
 ## Motores de detección
 
-23 motores en tres grupos:
+24 motores en tres grupos:
 
-- **Clasificadores neuronales (9):** Desklib DeBERTa, SuperAnnotate, E5-Small, TMR, BERT-tiny RAID, ReMoDetect, ChatGPT Detector, Fakespot, OpenAI Detector.
+- **Clasificadores neuronales (10):** Desklib DeBERTa, SuperAnnotate, E5-Small, TMR, BERT-tiny RAID, ReMoDetect, ChatGPT Detector, Fakespot, OpenAI Detector, Chinese Detector (solo para chino).
 - **Métodos estadísticos (7):** Log-Rank, GLTR, perplejidad, perplejidad cruzada, Fast-DetectGPT, Binoculars, DivEye.
 - **Heurísticas lingüísticas (7):** análisis estructural, marcadores lingüísticos (las palabras favoritas de la IA, como «delve» o «tapestry»), frases hechas, riqueza de vocabulario, uniformidad de la legibilidad, *burstiness* y lenguaje evasivo o atenuado.
 
