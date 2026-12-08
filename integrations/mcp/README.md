@@ -172,6 +172,14 @@ docker run -i --rm --add-host=host.docker.internal:host-gateway ghcr.io/pablocae
 Ask your agent: "Use SlopTotal to check whether this paragraph was written by
 AI: ...", or "Was example.com built with an AI app builder?".
 
+To look before installing, the server is listed on
+[Glama](https://glama.ai/mcp/servers/pablocaeg/sloptotal): you can browse the
+tools, check its quality score and call them from the browser with the
+[MCP Inspector](https://glama.ai/mcp/inspector) (that copy calls the public
+instance, so don't paste anything private there).
+
+[![SlopTotal MCP server](https://glama.ai/mcp/servers/pablocaeg/sloptotal/badges/score.svg)](https://glama.ai/mcp/servers/pablocaeg/sloptotal)
+
 ## Develop
 
 The image is built from `Dockerfile` here. Each GitHub release (or a manual
