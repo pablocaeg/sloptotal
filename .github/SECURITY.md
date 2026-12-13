@@ -34,5 +34,5 @@ SlopTotal is designed with privacy as a core principle:
 - All AI detection runs locally on your hardware
 - No text is sent to third-party AI services
 - No cookies or tracking scripts
-- Reports are auto-deleted after 30 days
+- Configurable report retention (`SLOPTOTAL_RETENTION_DAYS`, default `0` keeps reports in your local SQLite database)
 - The Chrome extension only communicates with your configured SlopTotal instance

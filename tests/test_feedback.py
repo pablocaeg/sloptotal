@@ -6,6 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.database import (
+    REPORT_RETENTION_DAYS,
     create_report,
     get_db,
     get_report_by_hash,
@@ -111,6 +112,22 @@ def test_report_still_scanning_is_409(client):
         ).status_code
         == 409
     )
+
+
+def test_default_retention_window_keeps_reports(client):
+    assert REPORT_RETENTION_DAYS == 0
+    report_id = make_report()
+    query(
+        "UPDATE reports SET created_at = datetime('now', '-400 days') WHERE id = ?",
+        report_id,
+    )
+    query(
+        "INSERT INTO scan_log (scan_type, text_excerpt, created_at) VALUES ('snippet', 'ancient text', datetime('now', '-400 days'))"
+    )
+    assert asyncio.run(purge_expired_reports()) == 0
+    assert len(query("SELECT id FROM reports WHERE id = ?", report_id)) == 1
+    excerpts = [r["text_excerpt"] for r in query("SELECT text_excerpt FROM scan_log")]
+    assert "ancient text" in excerpts
 
 
 def test_feedback_outlives_the_report_retention_window(client):
