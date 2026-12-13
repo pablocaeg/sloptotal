@@ -158,7 +158,7 @@ star; `SLOPTOTAL_QUIET=1` drops it. API responses never carry it.
 - **Measured, not claimed.** Every accuracy number below comes with the corpus,
   the harness and the raw per-sample scores.
 - **Private by default.** Self-hosted, no third-party AI APIs, no tracking,
-  reports deleted after 30 days.
+  configurable report retention.
 - **CPU-only is fine.** Auto-detects your hardware; a GPU is optional. Loaded
   models need about 9.6 GB of RAM (an estimate; see
   [docs/MODELS.md](docs/MODELS.md)).
@@ -409,7 +409,7 @@ export SLOPTOTAL_POOL_TMR=2
 | Variable | Default | Purpose |
 |---|---|---|
 | `SLOPTOTAL_PROFILE` | auto | `lite`, `standard` or `performance` |
-| `SLOPTOTAL_RETENTION_DAYS` | `30` | Delete reports after N days (`0` keeps them) |
+| `SLOPTOTAL_RETENTION_DAYS` | `0` | Delete reports after N days (`0` keeps them indefinitely) |
 | `SLOPTOTAL_DIRECT_DAILY_LIMIT` | `0` (no limit) | Calls per client IP per UTC day that start an analysis from outside the first-party origins below; for a public instance |
 | `SLOPTOTAL_FIRST_PARTY_ORIGINS` | sloptotal.com, the extension, localhost | Regex of browser origins allowed by CORS and not counted by the daily limit |
 | `SLOPTOTAL_ALLOW_PRIVATE_URLS` | off | Let URL scans reach private or intranet hosts (blocked by default) |
@@ -456,9 +456,12 @@ of the 26 passages from Austen, Melville, Kafka, Machiavelli and others is
 flagged. Pre-1920 prose is part of the evaluation precisely because naive
 detectors fail on it.
 
-**Is my text stored or shared?** It is processed on the server you run. Reports
-are kept for 30 days (configurable) so report links work, and nothing is sent
-to an outside service.
+**Is my text stored or shared?** It is processed on the server you run, and
+nothing is sent to an outside service. Reports are stored in the server's local
+SQLite database so report links keep working (set `SLOPTOTAL_RETENTION_DAYS` to
+auto-delete them after N days). On the public site at sloptotal.com, stored
+analyses are also used to evaluate and improve the detector; self-host if you
+want sensitive text to stay strictly on your own machine.
 
 **Can it detect AI-generated code?** No, and we do not claim it can: in testing
 the engines never flagged human code but never caught machine-written code

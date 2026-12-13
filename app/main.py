@@ -60,7 +60,7 @@ async def lifespan(app: FastAPI):
     if purged:
         log.info(f"Purged {purged} stale cached report(s) with engine load failures")
 
-    # Enforce the retention window promised on /privacy, at boot and then daily.
+    # Enforce the configured retention window (no-op when SLOPTOTAL_RETENTION_DAYS=0), at boot and daily.
     expired = await purge_expired_reports()
     if expired:
         log.info(f"Purged {expired} report(s) older than {REPORT_RETENTION_DAYS} days")
