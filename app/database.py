@@ -16,9 +16,9 @@ from app.schemas import AnalysisReport, EngineResult, Verdict
 
 log = logging.getLogger("sloptotal.database")
 
-# Retention window for stored reports, in days. /privacy promises 30 days; set
-# SLOPTOTAL_RETENTION_DAYS=0 to disable purging (self-hosters who want history).
-REPORT_RETENTION_DAYS = int(os.getenv("SLOPTOTAL_RETENTION_DAYS", "30"))
+# Retention window for stored reports, in days. Default 0 keeps reports
+# indefinitely; set SLOPTOTAL_RETENTION_DAYS=N (e.g. 30) to auto-purge after N days.
+REPORT_RETENTION_DAYS = int(os.getenv("SLOPTOTAL_RETENTION_DAYS", "0"))
 
 # Thread-local storage for sync connections (used in ThreadPoolExecutor callbacks)
 _thread_local = threading.local()
@@ -163,12 +163,11 @@ async def init_database() -> None:
 
 
 async def purge_expired_reports(retention_days: int | None = None) -> int:
-    """Delete reports past the published retention window.
+    """Delete reports past the configured retention window, if enabled.
 
-    /privacy and the localised landing pages state that reports are
-    automatically deleted after 30 days. Nothing implemented that: the only
-    purge in the codebase removed reports whose engines had failed to load, so
-    reports were in fact retained forever and the published policy was untrue.
+    When SLOPTOTAL_RETENTION_DAYS is 0 (the default), purging is disabled and
+    stored reports are kept indefinitely. Set a positive number of days to
+    auto-delete older reports and scan_log rows while keeping report_feedback.
 
     `created_at` is written by SQLite's CURRENT_TIMESTAMP (UTC) and
     datetime('now', ...) is also UTC, so no timezone conversion is needed.
