@@ -480,15 +480,20 @@ def test_long_text_fast_jump_runs_on_fast_lane_and_cancels_full_ticket(monkeypat
                 req, WebAnalyzeRequest(text=long_text("JOB2"), fast=False)
             )
             assert r1.status_code == 202 and r2.status_code == 202
-            t1 = json.loads(r1.body)["ticket_id"]
-            t2 = json.loads(r2.body)["ticket_id"]
+            d1 = json.loads(r1.body)
+            d2 = json.loads(r2.body)
+            t1, tok1 = d1["ticket_id"], d1["cancel_token"]
+            t2, tok2 = d2["ticket_id"], d2["cancel_token"]
             assert qm.get_ticket_status(t2)["position"] == 2
 
-            # 3) JOB1 jumps to fast passing cancel_ticket_id=t1
+            # 3) JOB1 jumps to fast passing cancel_ticket_id=t1 and cancel_token=tok1
             jump = await api_web_analyze(
                 req,
                 WebAnalyzeRequest(
-                    text=long_text("JOB1"), fast=True, cancel_ticket_id=t1
+                    text=long_text("JOB1"),
+                    fast=True,
+                    cancel_ticket_id=t1,
+                    cancel_token=tok1,
                 ),
             )
             assert jump == {"status": "started", "report_id": "fastlongrep1"}
@@ -496,9 +501,38 @@ def test_long_text_fast_jump_runs_on_fast_lane_and_cancels_full_ticket(monkeypat
             assert qm.get_ticket_status(t1) is None
             assert qm.get_ticket_status(t2)["position"] == 1
             assert qm.queue_status()["full"]["queued"] == 1
-            # Cancelling unknown or wrong-lane ticket is a safe no-op
-            assert qm.cancel("does-not-exist") is False
-            assert qm.cancel(t2, endpoints=("fast",)) is False
+            # Cancelling unknown, wrong-lane, empty-hash, or wrong-token ticket is a safe no-op
+            assert (
+                qm.cancel("does-not-exist", expected_text_hash="x", cancel_token="tok")
+                is False
+            )
+            assert (
+                qm.cancel(
+                    t2,
+                    expected_text_hash="",
+                    cancel_token=tok2,
+                    endpoints=("full",),
+                )
+                is False
+            )
+            assert (
+                qm.cancel(
+                    t2,
+                    expected_text_hash=qm._tickets[t2].text_hash,
+                    cancel_token="wrong-token",
+                    endpoints=("full",),
+                )
+                is False
+            )
+            assert (
+                qm.cancel(
+                    t2,
+                    expected_text_hash=qm._tickets[t2].text_hash,
+                    cancel_token=tok2,
+                    endpoints=("fast",),
+                )
+                is False
+            )
 
             # 4) Release JOB0: worker must skip cancelled JOB1 and run ONLY JOB2
             full_gate.set()
@@ -653,7 +687,7 @@ def test_shared_dedup_ticket_keeps_other_subscriber_alive_and_requires_matching_
             # Fill the single 'full' slot
             await api_web_analyze(req, WebAnalyzeRequest(text=blocker, fast=False))
 
-            # Two users submit the exact same text and share one ticket
+            # Two users submit the exact same text and share one ticket with distinct cancel_tokens
             q1 = await api_web_analyze(
                 req, WebAnalyzeRequest(text=shared_text, fast=False)
             )
@@ -661,30 +695,53 @@ def test_shared_dedup_ticket_keeps_other_subscriber_alive_and_requires_matching_
                 req, WebAnalyzeRequest(text=shared_text, fast=False)
             )
             assert q1.status_code == 202 and q2.status_code == 202
-            shared_tid = json.loads(q1.body)["ticket_id"]
-            assert json.loads(q2.body)["ticket_id"] == shared_tid
-            assert qm._tickets[shared_tid].subscribers == 2
+            d1, d2 = json.loads(q1.body), json.loads(q2.body)
+            shared_tid = d1["ticket_id"]
+            tok1, tok2 = d1["cancel_token"], d2["cancel_token"]
+            assert d2["ticket_id"] == shared_tid
+            assert tok1 != tok2
+            assert qm._tickets[shared_tid].cancel_tokens == {tok1, tok2}
 
-            # A different text passing shared_tid cannot cancel or decrement it
+            # A different text passing shared_tid+tok1 cannot cancel or consume tok1
             wrong_jump = await api_web_analyze(
                 req,
                 WebAnalyzeRequest(
-                    text=other_text, fast=True, cancel_ticket_id=shared_tid
+                    text=other_text,
+                    fast=True,
+                    cancel_ticket_id=shared_tid,
+                    cancel_token=tok1,
                 ),
             )
             assert wrong_jump == {"status": "started", "report_id": "fastshared1"}
-            assert qm._tickets[shared_tid].subscribers == 2
+            assert qm._tickets[shared_tid].cancel_tokens == {tok1, tok2}
 
-            # User 1 jumps with matching text: unsubscribes (2 -> 1), ticket stays alive!
+            # User 1 jumps with matching text + tok1: consumes ONLY tok1; ticket stays alive!
             jump1 = await api_web_analyze(
                 req,
                 WebAnalyzeRequest(
-                    text=shared_text, fast=True, cancel_ticket_id=shared_tid
+                    text=shared_text,
+                    fast=True,
+                    cancel_ticket_id=shared_tid,
+                    cancel_token=tok1,
                 ),
             )
             assert jump1 == {"status": "started", "report_id": "fastshared1"}
             assert qm.get_ticket_status(shared_tid)["status"] == "queued"
-            assert qm._tickets[shared_tid].subscribers == 1
+            assert qm._tickets[shared_tid].cancel_tokens == {tok2}
+
+            # User 1 retries/double-clicks with the SAME tok1: single-use no-op, NEVER kills User 2!
+            jump1_retry = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(
+                    text=shared_text,
+                    fast=True,
+                    cancel_ticket_id=shared_tid,
+                    cancel_token=tok1,
+                ),
+            )
+            assert jump1_retry == {"status": "started", "report_id": "fastshared1"}
+            assert qm.get_ticket_status(shared_tid)["status"] == "queued"
+            assert qm._tickets[shared_tid].cancel_tokens == {tok2}
             assert qm.queue_status()["full"]["queued"] == 1
 
             # Release blocker: User 2's shared ticket still runs and completes!
@@ -725,14 +782,22 @@ def test_cancel_refuses_in_progress_ticket_and_keeps_it_pollable():
 
             q2 = await qm.submit("full", {}, "h2", _second_exec)
             assert q2["status"] == "queued"
-            t2 = q2["ticket_id"]
+            t2, tok2 = q2["ticket_id"], q2["cancel_token"]
 
             # Release first so worker starts executing t2
             first_gate.set()
             await asyncio.wait_for(second_started.wait(), timeout=2.0)
 
             # t2 is now executing: cancel must return False and NOT drop it (no 404)
-            assert qm.cancel(t2, endpoints=("full",), expected_text_hash="h2") is False
+            assert (
+                qm.cancel(
+                    t2,
+                    expected_text_hash="h2",
+                    cancel_token=tok2,
+                    endpoints=("full",),
+                )
+                is False
+            )
             st = qm.get_ticket_status(t2)
             assert st == {"status": "processing"}
 
@@ -821,9 +886,15 @@ def test_queued_fast_jump_cancels_only_on_success_and_keeps_spot_on_failure(
             await asyncio.sleep(0.05)
 
             # Jump from tb -> queued (202) in fast; tb must NOT be cancelled yet!
+            tb_tok = json.loads(qb.body)["cancel_token"]
             jump = await api_web_analyze(
                 req,
-                WebAnalyzeRequest(text=long_b, fast=True, cancel_ticket_id=tb),
+                WebAnalyzeRequest(
+                    text=long_b,
+                    fast=True,
+                    cancel_ticket_id=tb,
+                    cancel_token=tb_tok,
+                ),
             )
             assert jump.status_code == 202
             fast_tid = json.loads(jump.body)["ticket_id"]

@@ -254,12 +254,15 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         source=payload["source"],
                     )
                     if out is not None:
-                        if payload.get("cancel_ticket_id"):
+                        if payload.get("cancel_ticket_id") and payload.get(
+                            "cancel_token"
+                        ):
                             did_cancel_in_exec = True
                             queue_manager.cancel(
                                 payload["cancel_ticket_id"],
+                                expected_text_hash=payload["expected_text_hash"],
+                                cancel_token=payload["cancel_token"],
                                 endpoints=("full", "short"),
-                                expected_text_hash=payload.get("expected_text_hash"),
                             )
                         return {"report_id": out[0]}
                     # Fast model failed: never run full/short inside the fast lane.
@@ -294,6 +297,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         "source_type": source_type,
                         "source": source,
                         "cancel_ticket_id": req.cancel_ticket_id,
+                        "cancel_token": req.cancel_token,
                         "expected_text_hash": base_hash,
                     },
                     fast_hash,
@@ -303,13 +307,19 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                     fres = fast_resp["result"]
                     if fres.get("report_id"):
                         # Only cancel here if _execute_fast did not run (e.g.
-                        # dedup hit on an already-completed fast result); never
-                        # decrement subscribers twice for the same jump.
-                        if req.cancel_ticket_id and not did_cancel_in_exec:
+                        # dedup hit on an already-completed fast result). Even if
+                        # called again, single-use cancel_token guarantees a
+                        # caller can never consume another subscriber's token.
+                        if (
+                            req.cancel_ticket_id
+                            and req.cancel_token
+                            and not did_cancel_in_exec
+                        ):
                             queue_manager.cancel(
                                 req.cancel_ticket_id,
-                                endpoints=("full", "short"),
                                 expected_text_hash=base_hash,
+                                cancel_token=req.cancel_token,
+                                endpoints=("full", "short"),
                             )
                         return {
                             "status": "started",
