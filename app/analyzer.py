@@ -47,7 +47,10 @@ from app.engines.classifier_e5 import ClassifierE5Engine
 from app.engines.classifier_fakespot import ClassifierFakespotEngine
 from app.engines.classifier_openai import ClassifierOpenAIEngine
 from app.engines.classifier_remodetect import ClassifierReMoDetectEngine
-from app.engines.classifier_sloptotal_fast import ClassifierSlopTotalFastEngine
+from app.engines.classifier_sloptotal_fast import (
+    ClassifierSlopTotalFastEngine,
+    is_fast_onnx_available,
+)
 from app.engines.classifier_superannotate import ClassifierSuperAnnotateEngine
 from app.engines.classifier_tmr import ClassifierTMREngine
 from app.engines.classifier_zh import ClassifierChineseEngine
@@ -89,6 +92,7 @@ _scoring_left: dict[str, set[str]] = {}
 _fast_reports: set[str] = set()
 FAST_TAG = f"{CALIBRATION_VERSION}+fast"
 FAST_ONNX_TAG = f"{CALIBRATION_VERSION}+fast_onnx"
+FAST_ONNX_TIMEOUT_SECS = 10.0
 
 # Lock for pending dict modifications
 _pending_lock = asyncio.Lock()
@@ -340,14 +344,20 @@ async def run_fast_onnx_report(
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")
                 return cached.id, True
 
+    if not is_fast_onnx_available():
+        return None
+
     loop = asyncio.get_event_loop()
     try:
-        fast_result: EngineResult = await loop.run_in_executor(
-            _snippet_executor, _fast_onnx_engine.analyze, text
+        fast_result: EngineResult = await asyncio.wait_for(
+            loop.run_in_executor(
+                _snippet_executor, _fast_onnx_engine.analyze, text
+            ),
+            timeout=FAST_ONNX_TIMEOUT_SECS,
         )
     except Exception as e:
         log.warning(
-            f"SlopTotal Multilingual Fast unavailable, falling back to standard pipeline: {e}"
+            f"SlopTotal Multilingual Fast unavailable, falling back to standard pipeline: {type(e).__name__}: {e}"
         )
         return None
 
@@ -372,7 +382,8 @@ async def run_fast_onnx_report(
     word_count = count_words(text)
     overall_score = round(max(0.0, min(100.0, fast_result.score * 100.0)), 1)
     overall_verdict = score_to_verdict_str(overall_score)
-    engines_flagged = sum(1 for _, r in instant_results if r.score >= 0.5)
+    # Match full-pipeline flagging threshold (>= 0.4)
+    engines_flagged = sum(1 for _, r in instant_results if r.score >= 0.4)
 
     await create_report(
         report_id=report_id,
@@ -384,23 +395,27 @@ async def run_fast_onnx_report(
         engines_total=len(instant_results),
         input_chars=input_chars,
     )
-    for key, r in instant_results:
-        insert_engine_result_sync(
+
+    def _persist_fast_results() -> None:
+        for key, r in instant_results:
+            insert_engine_result_sync(
+                report_id=report_id,
+                engine_key=key,
+                engine_name=r.engine_name,
+                score=r.score,
+                verdict=r.verdict.value,
+                details=r.details,
+                description=r.description,
+            )
+        update_report_score_sync(
             report_id=report_id,
-            engine_key=key,
-            engine_name=r.engine_name,
-            score=r.score,
-            verdict=r.verdict.value,
-            details=r.details,
-            description=r.description,
+            overall_score=overall_score,
+            overall_verdict=overall_verdict,
+            engines_flagged=engines_flagged,
+            calibration=FAST_ONNX_TAG,
         )
-    update_report_score_sync(
-        report_id=report_id,
-        overall_score=overall_score,
-        overall_verdict=overall_verdict,
-        engines_flagged=engines_flagged,
-        calibration=FAST_ONNX_TAG,
-    )
+
+    await loop.run_in_executor(None, _persist_fast_results)
     await mark_report_complete(report_id)
     log.info(
         f"Fast ONNX report {report_id} complete ({word_count}w, score={overall_score})"
@@ -876,10 +891,13 @@ async def _quick_analyze_text_inner(text: str) -> dict:
 
     loop = asyncio.get_event_loop()
 
-    if FAST_ONNX_ENABLED:
+    if FAST_ONNX_ENABLED and is_fast_onnx_available():
         try:
-            fast_res = await loop.run_in_executor(
-                _snippet_executor, _fast_onnx_engine.analyze, text
+            fast_res = await asyncio.wait_for(
+                loop.run_in_executor(
+                    _snippet_executor, _fast_onnx_engine.analyze, text
+                ),
+                timeout=FAST_ONNX_TIMEOUT_SECS,
             )
             ling_res = await loop.run_in_executor(
                 _cheap_executor, _run_engine, _linguistic_engine, text, True

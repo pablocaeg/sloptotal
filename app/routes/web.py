@@ -7,6 +7,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.responses import StreamingResponse
 
 from app.analyzer import (
+    FAST_ONNX_TAG,
     get_engine_list,
     get_engine_list_rich,
     get_report,
@@ -15,6 +16,10 @@ from app.analyzer import (
     start_analysis,
     stream_results,
     wait_until_done,
+)
+from app.engines.classifier_sloptotal_fast import (
+    FAST_LONG_CHAR_THRESHOLD,
+    is_fast_onnx_available,
 )
 from app.config import (
     FAST_ONNX_ENABLED,
@@ -98,6 +103,19 @@ def _report_notes(report) -> list[str]:
         notes.append(
             "Your text was longer than the analysis limit, so the analysis covers the part shown here."
         )
+    fast_entry = next(
+        (r for r in (report.engine_results or []) if r.engine_name == "SlopTotal Multilingual Fast"),
+        None,
+    )
+    if fast_entry is not None or getattr(report, "calibration", None) == FAST_ONNX_TAG:
+        notes.append(
+            "Fast mode: the headline score comes from the fast multilingual model (0.992 EN / 0.953 14-language AUC); the 6 linguistic checks below are informational signals only."
+        )
+        details_lower = (fast_entry.details or "").lower() if fast_entry else ""
+        if "trimmed" in details_lower or len(report.text_excerpt or "") > FAST_LONG_CHAR_THRESHOLD:
+            notes.append(
+                "Fast mode scans up to 2,048 tokens (plus the end of texts over 12,000 characters), so the middle of very long documents is not checked. Run all 23 engines for wider coverage."
+            )
     return notes
 
 
@@ -170,9 +188,42 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 status_code=400,
             )
 
-        # Opt-in fast ONNX path: runs in the 4-slot quick lane (~0.4s) without
-        # touching the 2-slot full lane, with transparent fallback on any error.
-        if req.fast and FAST_ONNX_ENABLED:
+        async def _execute_standard(payload):
+            rid, cached = await start_analysis(
+                payload["text"],
+                source_type=payload["source_type"],
+                source=payload["source"],
+                _queue_managed=True,
+                lane=payload["lane"],
+                fast=payload["fast"],
+            )
+            if cached:
+                return {"report_id": rid}
+            return {"report_id": rid, "_hold": wait_until_done(rid)}
+
+        async def _submit_standard(text_val: str, stype: str, src: str, fast_flag: bool):
+            from app.cache import compute_text_hash
+
+            # Fast and full requests for the same text must not share a ticket.
+            text_hash = compute_text_hash(text_val) + (":fast" if fast_flag else "")
+            std_lane = lane_for(text_val)
+            return await queue_manager.submit(
+                std_lane,
+                {
+                    "text": text_val,
+                    "source_type": stype,
+                    "source": src,
+                    "lane": std_lane,
+                    "fast": fast_flag,
+                },
+                text_hash,
+                _execute_standard,
+            )
+
+        # Opt-in fast ONNX path: runs in the 4-slot quick lane without touching the
+        # 2-slot full/short lanes. On any error/timeout, frees the quick slot
+        # immediately and re-enqueues on the standard full/short lane via queue_manager.
+        if req.fast and FAST_ONNX_ENABLED and is_fast_onnx_available():
             if not queue_manager:
                 fast_out = await run_fast_onnx_report(
                     content, source_type=source_type, source=source
@@ -192,20 +243,23 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                     )
                     if out is not None:
                         return {"report_id": out[0]}
-                    # Fail-safe inside queued worker: fall back directly to standard fast analysis
-                    # so polling clients always receive a valid report_id.
-                    fallback_lane = lane_for(payload["text"])
-                    rid, cached = await start_analysis(
+                    # Never run full/short analysis inside the quick lane: hand off
+                    # to queue_manager on full/short so concurrency limits stay intact
+                    # and the quick slot is released immediately.
+                    fb = await _submit_standard(
                         payload["text"],
-                        source_type=payload["source_type"],
-                        source=payload["source"],
-                        _queue_managed=True,
-                        lane=fallback_lane,
-                        fast=True,
+                        payload["source_type"],
+                        payload["source"],
+                        True,
                     )
-                    if cached:
-                        return {"report_id": rid}
-                    return {"report_id": rid, "_hold": wait_until_done(rid)}
+                    if fb["status"] == "completed" and fb["result"].get("report_id"):
+                        return {"report_id": fb["result"]["report_id"]}
+                    if fb["status"] == "queued":
+                        return {"redirect_ticket_id": fb["ticket_id"]}
+                    return {
+                        "error": fb.get("error", "Analysis failed"),
+                        "retry_after": fb.get("retry_after", 5),
+                    }
 
                 fast_resp = await queue_manager.submit(
                     "quick",
@@ -217,11 +271,24 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                     fast_hash,
                     _execute_fast,
                 )
-                if fast_resp["status"] == "completed" and fast_resp["result"].get("report_id"):
-                    return {
-                        "status": "started",
-                        "report_id": fast_resp["result"]["report_id"],
-                    }
+                if fast_resp["status"] == "completed":
+                    fres = fast_resp["result"]
+                    if fres.get("report_id"):
+                        return {
+                            "status": "started",
+                            "report_id": fres["report_id"],
+                        }
+                    if fres.get("redirect_ticket_id"):
+                        redir = queue_manager.get_ticket_status(fres["redirect_ticket_id"])
+                        if redir and redir["status"] == "completed" and redir["result"].get("report_id"):
+                            return {"status": "started", "report_id": redir["result"]["report_id"]}
+                        payload_202 = {"ticket_id": fres["redirect_ticket_id"], **(redir or {"status": "queued"})}
+                        return JSONResponse(payload_202, status_code=202)
+                    if fres.get("error"):
+                        return JSONResponse(
+                            {"error": fres["error"], "retry_after": fres.get("retry_after", 5)},
+                            status_code=429,
+                        )
                 elif fast_resp["status"] == "queued":
                     return JSONResponse(fast_resp, status_code=202)
                 elif fast_resp["status"] == "rejected":
@@ -239,37 +306,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
             )
             return {"status": "started", "report_id": report_id}
 
-        from app.cache import compute_text_hash
-
-        # Fast and full requests for the same text must not share a ticket.
-        text_hash = compute_text_hash(content) + (":fast" if req.fast else "")
-
-        async def _execute(payload):
-            rid, cached = await start_analysis(
-                payload["text"],
-                source_type=payload["source_type"],
-                source=payload["source"],
-                _queue_managed=True,
-                lane=payload["lane"],
-                fast=payload["fast"],
-            )
-            if cached:
-                return {"report_id": rid}
-            return {"report_id": rid, "_hold": wait_until_done(rid)}
-
-        lane = lane_for(content)
-        resp = await queue_manager.submit(
-            lane,
-            {
-                "text": content,
-                "source_type": source_type,
-                "source": source,
-                "lane": lane,
-                "fast": req.fast,
-            },
-            text_hash,
-            _execute,
-        )
+        resp = await _submit_standard(content, source_type, source, req.fast)
 
         if resp["status"] == "completed":
             return {"status": "started", "report_id": resp["result"]["report_id"]}

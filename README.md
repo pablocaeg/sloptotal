@@ -429,6 +429,8 @@ export SLOPTOTAL_POOL_TMR=2
 | `SLOPTOTAL_POOL_FAKESPOT` | `1` (see below) | Fakespot model pool replicas |
 | `SLOPTOTAL_POOL_TMR` | `1` (see below) | TMR model pool replicas |
 | `SLOPTOTAL_QUIET` | off | `1`, `true` or `yes` drops the one-line GitHub star note from the startup log |
+| `SLOPTOTAL_WEB_FAST_ONNX` | off | `1`, `true` or `yes` enables the local ONNX fast mode (`SlopTotal Multilingual Fast` + 6 informational linguistic checks) for `fast=true` web scans and `/api/quick-score`; falls back cleanly if unavailable |
+| `SLOPTOTAL_FAST_ONNX_DIR` | unset | Local directory holding `calibration.json`, `tokenizer.json`, and `onnx/model_int8.onnx` for `SLOPTOTAL_WEB_FAST_ONNX=1` (never downloaded on demand inside requests) |
 | `HF_HOME` | `~/.cache/huggingface` (Docker image: `/app/models`) | Where model weights are cached |
 
 Startup profiles populate unset settings before the analyzer reads its fallback

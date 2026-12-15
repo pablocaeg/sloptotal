@@ -1,25 +1,28 @@
-"""Tests for SlopTotal Multilingual Fast ONNX engine and fail-safe fast report path."""
+"""Tests for SlopTotal Multilingual Fast ONNX engine, fail-safe fallback, and queue limits."""
 
 import asyncio
-from unittest.mock import patch
+import time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from app.engines import classifier_sloptotal_fast as fast_mod
 from app.engines.classifier_sloptotal_fast import (
-    ClassifierSlopTotalFastEngine,
     calibrate_logit,
+    is_fast_onnx_available,
     normalize_for_fast_detector,
+    reset_fast_onnx_state,
 )
-from app.schemas import EngineResult, Verdict
+from app.queue_manager import QueueManager
+from app.routes.web import _report_notes, api_web_analyze
+from app.schemas import EngineResult, WebAnalyzeRequest, score_to_engine_verdict
 
 
 def test_normalize_strips_zero_width_and_folds_latin_homoglyphs():
-    # Zero-width spaces removed
     assert normalize_for_fast_detector("hello\u200bworld\ufeff!") == "helloworld!"
-    # Cyrillic 'а', 'е', 'о' mixed into English sentence folded to Latin
     spoofed = "This is \u0430 t\u0435st s\u0435nt\u0435nc\u0435 with hom\u043eglyphs."
     assert normalize_for_fast_detector(spoofed) == "This is a test sentence with homoglyphs."
-    # Pure Russian prose stays Cyrillic (no corruption of Russian script)
     russian = "Привет мир, это обычный текст на русском языке."
     assert normalize_for_fast_detector(russian) == russian
 
@@ -32,29 +35,52 @@ def test_calibrate_logit_monotonic_bounds():
     assert calibrate_logit(-1.0, knots) < calibrate_logit(2.0, knots)
 
 
-def test_run_fast_onnx_report_persists_complete_7_engine_report_and_fallback(tmp_path, monkeypatch):
+def test_load_model_never_downloads_and_caches_failure_cooldown(monkeypatch, tmp_path):
+    reset_fast_onnx_state()
+    monkeypatch.delenv("SLOPTOTAL_FAST_ONNX_DIR", raising=False)
+    assert is_fast_onnx_available() is False
+
+    with pytest.raises(FileNotFoundError, match="SLOPTOTAL_FAST_ONNX_DIR"):
+        fast_mod._load_model()
+
+    # Subsequent call during cooldown fails immediately without touching disk
+    assert is_fast_onnx_available() is False
+    with pytest.raises(RuntimeError, match="cooldown"):
+        fast_mod._load_model()
+
+    # Missing files inside configured dir also fail cleanly
+    reset_fast_onnx_state()
+    monkeypatch.setenv("SLOPTOTAL_FAST_ONNX_DIR", str(tmp_path))
+    assert is_fast_onnx_available() is False
+    with pytest.raises(FileNotFoundError, match="Missing fast ONNX files"):
+        fast_mod._load_model()
+    reset_fast_onnx_state()
+
+
+def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback(
+    monkeypatch,
+):
+    import uuid
     import app.analyzer as analyzer
     import app.database as database
 
-    db_file = tmp_path / "test_fast.db"
-    monkeypatch.setattr(database, "DATABASE_PATH", str(db_file))
-    database.cleanup_connections()
-
     fake_result = EngineResult(
         engine_name="SlopTotal Multilingual Fast",
-        score=0.142,
-        verdict=Verdict.CLEAN,
-        details="307M multilingual ONNX model (0.992 SlopBench AUC, 14 languages) · 42 tokens",
+        score=0.42,  # >= 0.4 full-pipeline threshold, < 0.5
+        verdict=score_to_engine_verdict(0.42),
+        details="307M multilingual ONNX model (0.992 EN / 0.953 14-lang AUC) · 2048 tokens; long text trimmed: head+tail sampled (2500 tokens, middle omitted)",
         description="test",
     )
 
+    nonce = uuid.uuid4().hex
     sample_text = (
-        "This is a genuine human written paragraph with enough characters and words "
+        f"This is a genuine human written paragraph ({nonce}) with enough characters and words "
         "to pass the minimum length check and trigger all six instant heuristic engines."
     )
 
     async def _run():
-        await database.init_db()
+        await database.init_database()
+        monkeypatch.setattr(analyzer, "is_fast_onnx_available", lambda: True)
         with patch.object(analyzer._fast_onnx_engine, "analyze", return_value=fake_result):
             out1 = await analyzer.run_fast_onnx_report(sample_text, source_type="text")
             assert out1 is not None
@@ -65,8 +91,15 @@ def test_run_fast_onnx_report_persists_complete_7_engine_report_and_fallback(tmp
             assert report is not None
             assert report.engines_total == 7
             assert len(report.engine_results) == 7
-            assert report.overall_score == pytest.approx(14.2, abs=0.1)
+            assert report.overall_score == pytest.approx(42.0, abs=0.1)
+            # Flagging threshold matches full pipeline (>= 0.4)
+            assert report.engines_flagged >= 1
             assert any(r.engine_name == "SlopTotal Multilingual Fast" for r in report.engine_results)
+
+            # Report notes disclose fast mode + long-text center trimming
+            notes = _report_notes(report)
+            assert any("informational signals" in n for n in notes)
+            assert any("middle of very long documents" in n for n in notes)
 
             # Second call hits FAST_ONNX_TAG cache
             out2 = await analyzer.run_fast_onnx_report(sample_text, source_type="text")
@@ -80,13 +113,68 @@ def test_run_fast_onnx_report_persists_complete_7_engine_report_and_fallback(tmp
             )
             assert full_cached is None
 
-        # Fail-safe fallback: ONNX failure returns None cleanly instead of raising
+        # Fail-safe fallback on runtime error returns None cleanly
         other_text = sample_text + " Extra sentence to avoid hitting previous cache."
         with patch.object(
             analyzer._fast_onnx_engine, "analyze", side_effect=RuntimeError("weights missing")
         ):
-            out_fail = await analyzer.run_fast_onnx_report(other_text, source_type="text")
-            assert out_fail is None
+            assert await analyzer.run_fast_onnx_report(other_text, source_type="text") is None
+
+        # Timeout falls back cleanly instead of hanging
+        monkeypatch.setattr(analyzer, "FAST_ONNX_TIMEOUT_SECS", 0.05)
+
+        def _slow(_text: str):
+            time.sleep(0.25)
+            return fake_result
+
+        timeout_text = other_text + " One more sentence for timeout test."
+        with patch.object(analyzer._fast_onnx_engine, "analyze", side_effect=_slow):
+            assert await analyzer.run_fast_onnx_report(timeout_text, source_type="text") is None
 
     asyncio.run(_run())
-    database.cleanup_connections()
+
+
+def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(monkeypatch):
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(max_snippet=2, max_quick=2, max_full=1, max_short=1)
+        await qm.start()
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+            monkeypatch.setattr(web_routes, "run_fast_onnx_report", AsyncMock(return_value=None))
+
+            hold_gate = asyncio.Event()
+
+            async def _fake_start(text, source_type="text", source="", _queue_managed=False, lane="full", fast=False):
+                assert _queue_managed is True
+                assert lane in ("short", "full")
+                return "stdrep123456", False
+
+            async def _fake_wait(_rid: str):
+                await hold_gate.wait()
+
+            monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
+            monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
+
+            req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm)))
+            body = WebAnalyzeRequest(
+                text="This is a valid sample paragraph with well over fifty characters for fallback testing.",
+                fast=True,
+            )
+            resp = await api_web_analyze(req, body)
+            assert resp == {"status": "started", "report_id": "stdrep123456"}
+
+            # Quick lane slot must be released immediately; standard lane holds the full scan!
+            status = qm.queue_status()
+            assert status["quick"]["active"] == 0
+            assert status["short"]["active"] == 1
+
+            hold_gate.set()
+            await asyncio.sleep(0.05)
+            assert qm.queue_status()["short"]["active"] == 0
+        finally:
+            await qm.stop()
+
+    asyncio.run(_run())
