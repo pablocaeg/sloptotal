@@ -52,7 +52,17 @@ MODEL_REVISIONS = {
     "hyunseoki/ReMoDetect-deberta": "82bd1c9151352cf1f3221d491c63f138bfa319af",
     "Hello-SimpleAI/chatgpt-detector-roberta": "d2b342c61775d5dd0221808a79983ed3b86ffd86",
     "Mike0307/ai-text-detector-zh-en": "dacee250b0f45b2aaed394bb20ca36da34f1f2e3",
+    "sloptotal/multilingual-fast-ai-detector-small": "78d023455db804c9a6e04fccbec6a41e259f8350",
 }
+
+# Opt-in fast ONNX path for web fast=True scans and /api/quick-score.
+# Set SLOPTOTAL_WEB_FAST_ONNX=1 after deploying frontend support for the
+# SlopTotal Multilingual Fast engine key.
+FAST_ONNX_ENABLED = os.getenv("SLOPTOTAL_WEB_FAST_ONNX", "0").lower() in (
+    "1",
+    "true",
+    "yes",
+)
 
 # Verdict band boundaries, set from the measured score distributions rather than
 # round numbers. See tests/eval/FINDINGS.md (2026-07-25).

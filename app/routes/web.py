@@ -7,15 +7,29 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.responses import StreamingResponse
 
 from app.analyzer import (
+    FAST_ONNX_TAG,
+    SHORT_LANE_WORDS,
+    count_words,
     get_engine_list,
     get_engine_list_rich,
     get_report,
     lane_for,
+    run_fast_onnx_report,
     start_analysis,
     stream_results,
     wait_until_done,
 )
-from app.config import SCORE_CLEAN, SCORE_LIKELY_AI, SCORE_LOW_RISK, SCORE_SUSPICIOUS
+from app.config import (
+    FAST_ONNX_ENABLED,
+    SCORE_CLEAN,
+    SCORE_LIKELY_AI,
+    SCORE_LOW_RISK,
+    SCORE_SUSPICIOUS,
+)
+from app.engines.classifier_sloptotal_fast import (
+    FAST_MAX_TOKENS,
+    is_fast_onnx_available,
+)
 from app.schemas import WebAnalyzeRequest
 from app.scraper import extract_text_from_url
 
@@ -91,6 +105,23 @@ def _report_notes(report) -> list[str]:
         notes.append(
             "Your text was longer than the analysis limit, so the analysis covers the part shown here."
         )
+    fast_entry = next(
+        (
+            r
+            for r in (report.engine_results or [])
+            if r.engine_name == "SlopTotal Multilingual Fast"
+        ),
+        None,
+    )
+    if fast_entry is not None or getattr(report, "calibration", None) == FAST_ONNX_TAG:
+        notes.append(
+            "Fast mode: the headline score comes solely from the fast multilingual model (0.985 EN / 0.944 14-language AUC); the 6 linguistic checks below are informational only and do not count toward the score."
+        )
+        details_lower = (fast_entry.details or "").lower() if fast_entry else ""
+        if "trimmed" in details_lower:
+            notes.append(
+                f"Fast mode evaluates up to {FAST_MAX_TOKENS} tokens so responses stay fast on CPU; text beyond that limit was not scanned. Run all 23 engines for full coverage."
+            )
     return notes
 
 
@@ -163,18 +194,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 status_code=400,
             )
 
-        if not queue_manager:
-            report_id, is_cached = await start_analysis(
-                content, source_type=source_type, source=source, fast=req.fast
-            )
-            return {"status": "started", "report_id": report_id}
-
-        from app.cache import compute_text_hash
-
-        # Fast and full requests for the same text must not share a ticket.
-        text_hash = compute_text_hash(content) + (":fast" if req.fast else "")
-
-        async def _execute(payload):
+        async def _execute_standard(payload):
             rid, cached = await start_analysis(
                 payload["text"],
                 source_type=payload["source_type"],
@@ -187,19 +207,134 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 return {"report_id": rid}
             return {"report_id": rid, "_hold": wait_until_done(rid)}
 
-        lane = lane_for(content)
-        resp = await queue_manager.submit(
-            lane,
-            {
-                "text": content,
-                "source_type": source_type,
-                "source": source,
-                "lane": lane,
-                "fast": req.fast,
-            },
-            text_hash,
-            _execute,
-        )
+        async def _submit_standard(
+            text_val: str, stype: str, src: str, fast_flag: bool
+        ):
+            from app.cache import compute_text_hash
+
+            # Fast and full requests for the same text must not share a ticket.
+            text_hash = compute_text_hash(text_val) + (":fast" if fast_flag else "")
+            std_lane = lane_for(text_val)
+            return await queue_manager.submit(
+                std_lane,
+                {
+                    "text": text_val,
+                    "source_type": stype,
+                    "source": src,
+                    "lane": std_lane,
+                    "fast": fast_flag,
+                },
+                text_hash,
+                _execute_standard,
+            )
+
+        # Opt-in fast ONNX path: only for short texts (<= SHORT_LANE_WORDS, <= 512 tokens)
+        # so CPU latency stays <=1.5s and never stalls the quick lane. Longer texts go
+        # straight to the standard lane without attempting ONNX.
+        if (
+            req.fast
+            and FAST_ONNX_ENABLED
+            and count_words(content) <= SHORT_LANE_WORDS
+            and is_fast_onnx_available()
+        ):
+            if not queue_manager:
+                fast_out = await run_fast_onnx_report(
+                    content, source_type=source_type, source=source
+                )
+                if fast_out is not None:
+                    return {"status": "started", "report_id": fast_out[0]}
+            else:
+                from app.cache import compute_text_hash
+
+                fast_hash = compute_text_hash(content) + ":fast_onnx"
+
+                async def _execute_fast(payload):
+                    out = await run_fast_onnx_report(
+                        payload["text"],
+                        source_type=payload["source_type"],
+                        source=payload["source"],
+                    )
+                    if out is not None:
+                        return {"report_id": out[0]}
+                    # Never run full/short analysis inside the quick lane: hand off
+                    # to queue_manager on full/short so concurrency limits stay intact
+                    # and the quick slot is released immediately.
+                    fb = await _submit_standard(
+                        payload["text"],
+                        payload["source_type"],
+                        payload["source"],
+                        True,
+                    )
+                    if fb["status"] == "completed" and fb["result"].get("report_id"):
+                        return {"report_id": fb["result"]["report_id"]}
+                    if fb["status"] == "queued":
+                        return {"redirect_ticket_id": fb["ticket_id"]}
+                    return {
+                        "error": fb.get("error", "Analysis failed"),
+                        "retry_after": fb.get("retry_after", 5),
+                    }
+
+                fast_resp = await queue_manager.submit(
+                    "quick",
+                    {
+                        "text": content,
+                        "source_type": source_type,
+                        "source": source,
+                    },
+                    fast_hash,
+                    _execute_fast,
+                )
+                if fast_resp["status"] == "completed":
+                    fres = fast_resp["result"]
+                    if fres.get("report_id"):
+                        return {
+                            "status": "started",
+                            "report_id": fres["report_id"],
+                        }
+                    if fres.get("redirect_ticket_id"):
+                        redir = queue_manager.get_ticket_status(
+                            fres["redirect_ticket_id"]
+                        )
+                        if (
+                            redir
+                            and redir["status"] == "completed"
+                            and redir["result"].get("report_id")
+                        ):
+                            return {
+                                "status": "started",
+                                "report_id": redir["result"]["report_id"],
+                            }
+                        payload_202 = {
+                            "ticket_id": fres["redirect_ticket_id"],
+                            **(redir or {"status": "queued"}),
+                        }
+                        return JSONResponse(payload_202, status_code=202)
+                    if fres.get("error"):
+                        return JSONResponse(
+                            {
+                                "error": fres["error"],
+                                "retry_after": fres.get("retry_after", 5),
+                            },
+                            status_code=429,
+                        )
+                elif fast_resp["status"] == "queued":
+                    return JSONResponse(fast_resp, status_code=202)
+                elif fast_resp["status"] == "rejected":
+                    return JSONResponse(
+                        {
+                            "error": fast_resp["error"],
+                            "retry_after": fast_resp.get("retry_after", 5),
+                        },
+                        status_code=429,
+                    )
+
+        if not queue_manager:
+            report_id, is_cached = await start_analysis(
+                content, source_type=source_type, source=source, fast=req.fast
+            )
+            return {"status": "started", "report_id": report_id}
+
+        resp = await _submit_standard(content, source_type, source, req.fast)
 
         if resp["status"] == "completed":
             return {"status": "started", "report_id": resp["result"]["report_id"]}
