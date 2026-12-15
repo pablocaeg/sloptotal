@@ -190,9 +190,22 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         source_type=payload["source_type"],
                         source=payload["source"],
                     )
-                    if out is None:
-                        return {"fallback": True}
-                    return {"report_id": out[0]}
+                    if out is not None:
+                        return {"report_id": out[0]}
+                    # Fail-safe inside queued worker: fall back directly to standard fast analysis
+                    # so polling clients always receive a valid report_id.
+                    fallback_lane = lane_for(payload["text"])
+                    rid, cached = await start_analysis(
+                        payload["text"],
+                        source_type=payload["source_type"],
+                        source=payload["source"],
+                        _queue_managed=True,
+                        lane=fallback_lane,
+                        fast=True,
+                    )
+                    if cached:
+                        return {"report_id": rid}
+                    return {"report_id": rid, "_hold": wait_until_done(rid)}
 
                 fast_resp = await queue_manager.submit(
                     "quick",
