@@ -52,7 +52,7 @@ MODEL_REVISIONS = {
     "hyunseoki/ReMoDetect-deberta": "82bd1c9151352cf1f3221d491c63f138bfa319af",
     "Hello-SimpleAI/chatgpt-detector-roberta": "d2b342c61775d5dd0221808a79983ed3b86ffd86",
     "Mike0307/ai-text-detector-zh-en": "dacee250b0f45b2aaed394bb20ca36da34f1f2e3",
-    "sloptotal/multilingual-fast-ai-detector": "c097a4ca9f515ab6df517685765437ba5d97e03e",
+    "sloptotal/multilingual-fast-ai-detector-small": "78d023455db804c9a6e04fccbec6a41e259f8350",
 }
 
 # Opt-in fast ONNX path for web fast=True scans and /api/quick-score.

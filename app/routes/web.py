@@ -8,6 +8,8 @@ from starlette.responses import StreamingResponse
 
 from app.analyzer import (
     FAST_ONNX_TAG,
+    SHORT_LANE_WORDS,
+    count_words,
     get_engine_list,
     get_engine_list_rich,
     get_report,
@@ -18,7 +20,7 @@ from app.analyzer import (
     wait_until_done,
 )
 from app.engines.classifier_sloptotal_fast import (
-    FAST_LONG_CHAR_THRESHOLD,
+    FAST_MAX_TOKENS,
     is_fast_onnx_available,
 )
 from app.config import (
@@ -109,12 +111,12 @@ def _report_notes(report) -> list[str]:
     )
     if fast_entry is not None or getattr(report, "calibration", None) == FAST_ONNX_TAG:
         notes.append(
-            "Fast mode: the headline score comes from the fast multilingual model (0.992 EN / 0.953 14-language AUC); the 6 linguistic checks below are informational signals only."
+            "Fast mode: the headline score comes solely from the fast multilingual model (0.985 EN / 0.944 14-language AUC); the 6 linguistic checks below are informational only and do not count toward the score."
         )
         details_lower = (fast_entry.details or "").lower() if fast_entry else ""
-        if "trimmed" in details_lower or len(report.text_excerpt or "") > FAST_LONG_CHAR_THRESHOLD:
+        if "trimmed" in details_lower:
             notes.append(
-                "Fast mode scans up to 2,048 tokens (plus the end of texts over 12,000 characters), so the middle of very long documents is not checked. Run all 23 engines for wider coverage."
+                f"Fast mode evaluates up to {FAST_MAX_TOKENS} tokens so responses stay fast on CPU; text beyond that limit was not scanned. Run all 23 engines for full coverage."
             )
     return notes
 
@@ -220,10 +222,15 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 _execute_standard,
             )
 
-        # Opt-in fast ONNX path: runs in the 4-slot quick lane without touching the
-        # 2-slot full/short lanes. On any error/timeout, frees the quick slot
-        # immediately and re-enqueues on the standard full/short lane via queue_manager.
-        if req.fast and FAST_ONNX_ENABLED and is_fast_onnx_available():
+        # Opt-in fast ONNX path: only for short texts (<= SHORT_LANE_WORDS, <= 512 tokens)
+        # so CPU latency stays <=1.5s and never stalls the quick lane. Longer texts go
+        # straight to the standard lane without attempting ONNX.
+        if (
+            req.fast
+            and FAST_ONNX_ENABLED
+            and count_words(content) <= SHORT_LANE_WORDS
+            and is_fast_onnx_available()
+        ):
             if not queue_manager:
                 fast_out = await run_fast_onnx_report(
                     content, source_type=source_type, source=source

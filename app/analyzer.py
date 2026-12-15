@@ -50,6 +50,7 @@ from app.engines.classifier_remodetect import ClassifierReMoDetectEngine
 from app.engines.classifier_sloptotal_fast import (
     ClassifierSlopTotalFastEngine,
     is_fast_onnx_available,
+    mark_fast_onnx_failed,
 )
 from app.engines.classifier_superannotate import ClassifierSuperAnnotateEngine
 from app.engines.classifier_tmr import ClassifierTMREngine
@@ -344,6 +345,8 @@ async def run_fast_onnx_report(
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")
                 return cached.id, True
 
+    if count_words(text) > SHORT_LANE_WORDS:
+        return None
     if not is_fast_onnx_available():
         return None
 
@@ -356,9 +359,7 @@ async def run_fast_onnx_report(
             timeout=FAST_ONNX_TIMEOUT_SECS,
         )
     except Exception as e:
-        log.warning(
-            f"SlopTotal Multilingual Fast unavailable, falling back to standard pipeline: {type(e).__name__}: {e}"
-        )
+        mark_fast_onnx_failed(f"{type(e).__name__}: {e}")
         return None
 
     instant_results: list[tuple[str, EngineResult]] = [
@@ -891,7 +892,7 @@ async def _quick_analyze_text_inner(text: str) -> dict:
 
     loop = asyncio.get_event_loop()
 
-    if FAST_ONNX_ENABLED and is_fast_onnx_available():
+    if FAST_ONNX_ENABLED and count_words(text) <= SHORT_LANE_WORDS and is_fast_onnx_available():
         try:
             fast_res = await asyncio.wait_for(
                 loop.run_in_executor(
@@ -937,9 +938,7 @@ async def _quick_analyze_text_inner(text: str) -> dict:
                 "elapsed_ms": round(elapsed_ms, 1),
             }
         except Exception as e:
-            log.warning(
-                f"Fast ONNX quick-score unavailable, falling back to legacy quick path: {e}"
-            )
+            mark_fast_onnx_failed(f"quick {type(e).__name__}: {e}")
 
     # Run all 4 quick engines in parallel
     futures = []

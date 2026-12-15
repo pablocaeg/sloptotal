@@ -49,6 +49,10 @@ async def api_queue_ticket(request: Request, ticket_id: str):
         raise HTTPException(status_code=404, detail="Ticket not found or expired")
 
     if status["status"] == "completed":
-        return status["result"]
+        res = status["result"]
+        if isinstance(res, dict) and res.get("error") and not res.get("report_id"):
+            code = 429 if "retry_after" in res else 503
+            return JSONResponse(res, status_code=code)
+        return res
     else:
         return JSONResponse(status, status_code=202)

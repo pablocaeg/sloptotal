@@ -46,19 +46,37 @@ _HOMOGLYPHS = str.maketrans(
     }
 )
 
-FAST_LONG_CHAR_THRESHOLD = 12_000
-FAST_TAIL_CHARS = 8_000
+FAST_MAX_TOKENS = 512
 _LOAD_RETRY_SECS = 300.0
-_REQUIRED_FILES = ("calibration.json", "tokenizer.json", "onnx/model_int8.onnx")
+_REQUIRED_META = ("calibration.json", "tokenizer.json")
+_ONNX_CANDIDATES = ("onnx/model.onnx", "onnx/model_int8.onnx")
 
 _session = None
 _tokenizer = None
 _band_knots: list[list[float]] | None = None
-_max_tokens = 2048
+_max_tokens = FAST_MAX_TOKENS
 _model_load_lock = threading.Lock()
 _load_failed_until = 0.0
 _load_last_error = ""
 _lock = FairLock()
+
+
+def _resolve_onnx_path(base: Path) -> Path | None:
+    for rel in _ONNX_CANDIDATES:
+        candidate = base / rel
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def mark_fast_onnx_failed(reason: str) -> None:
+    """Activate the 300s cooldown after a load failure, inference error, or timeout."""
+    global _load_failed_until, _load_last_error
+    _load_failed_until = time.monotonic() + _LOAD_RETRY_SECS
+    _load_last_error = reason[:200]
+    log.warning(
+        f"Fast ONNX marked unavailable for {int(_LOAD_RETRY_SECS)}s: {_load_last_error}"
+    )
 
 
 def reset_fast_onnx_state() -> None:
@@ -68,22 +86,26 @@ def reset_fast_onnx_state() -> None:
         _session = None
         _tokenizer = None
         _band_knots = None
-        _max_tokens = 2048
+        _max_tokens = FAST_MAX_TOKENS
         _load_failed_until = 0.0
         _load_last_error = ""
 
 
 def is_fast_onnx_available() -> bool:
-    """Fast O(1) pre-check: True if already loaded or configured on disk and not in failure cooldown."""
-    if _session is not None:
-        return True
+    """Fast O(1) pre-check: True if not in failure cooldown and loaded or configured on disk."""
     if time.monotonic() < _load_failed_until:
         return False
+    if _session is not None:
+        return True
     local_dir = os.getenv("SLOPTOTAL_FAST_ONNX_DIR", "").strip()
     if not local_dir:
         return False
     base = Path(local_dir)
-    return base.is_dir() and all((base / rel).is_file() for rel in _REQUIRED_FILES)
+    return (
+        base.is_dir()
+        and all((base / rel).is_file() for rel in _REQUIRED_META)
+        and _resolve_onnx_path(base) is not None
+    )
 
 
 def normalize_for_fast_detector(text: str) -> str:
@@ -130,8 +152,11 @@ def _load_model():
                     "SLOPTOTAL_FAST_ONNX_DIR is not set (network downloads disabled in request path)"
                 )
             base = Path(local_dir)
-            paths = {rel: base / rel for rel in _REQUIRED_FILES}
+            paths = {rel: base / rel for rel in _REQUIRED_META}
             missing = [rel for rel, p in paths.items() if not p.is_file()]
+            onnx_path = _resolve_onnx_path(base)
+            if onnx_path is None:
+                missing.append("onnx/model.onnx (or onnx/model_int8.onnx)")
             if missing:
                 raise FileNotFoundError(
                     f"Missing fast ONNX files in {local_dir}: {', '.join(missing)}"
@@ -143,7 +168,7 @@ def _load_model():
             with open(paths["calibration.json"], encoding="utf-8") as f:
                 cal = json.load(f)
             band_knots = cal["band_knots"]
-            max_tokens = int(cal.get("max_tokens", 2048))
+            max_tokens = min(int(cal.get("max_tokens", FAST_MAX_TOKENS)), FAST_MAX_TOKENS)
 
             tok = Tokenizer.from_file(str(paths["tokenizer.json"]))
             tok.no_truncation()
@@ -153,7 +178,7 @@ def _load_model():
             options.intra_op_num_threads = max(1, torch.get_num_threads())
             options.inter_op_num_threads = 1
             session = ort.InferenceSession(
-                str(paths["onnx/model_int8.onnx"]),
+                str(onnx_path),
                 options,
                 providers=["CPUExecutionProvider"],
             )
@@ -200,13 +225,13 @@ class ClassifierSlopTotalFastEngine(BaseEngine):
     @property
     def description(self) -> str:
         return (
-            "SlopTotal 307M multilingual distilled neural detector (ONNX INT8, "
-            "0.992 SlopBench EN AUC, 0.953 across 14 languages, MIT license)."
+            "SlopTotal 140M multilingual fast neural detector (ONNX FP32, "
+            "0.985 SlopBench EN AUC, 0.944 across 14 languages, MIT license)."
         )
 
     @property
     def url(self) -> str:
-        return "https://huggingface.co/sloptotal/multilingual-fast-ai-detector"
+        return "https://huggingface.co/sloptotal/multilingual-fast-ai-detector-small"
 
     def analyze(self, text: str) -> EngineResult:
         _load_model()
@@ -227,33 +252,20 @@ class ClassifierSlopTotalFastEngine(BaseEngine):
             logit = _score_ids(ids, mask)
 
         trimmed = raw_tokens > _max_tokens
-        sampled_tail = False
-        # Average with tail window on very long documents (> 12,000 chars)
-        if len(clean) > FAST_LONG_CHAR_THRESHOLD:
-            tail = clean[-FAST_TAIL_CHARS:]
-            with _lock:
-                enc_tail = _tokenizer.encode(tail)
-                tail_ids = enc_tail.ids[:_max_tokens]
-                tail_mask = enc_tail.attention_mask[:_max_tokens]
-                if len(tail_ids) >= 64:
-                    logit = 0.5 * (logit + _score_ids(tail_ids, tail_mask))
-                    sampled_tail = True
-                    trimmed = True
-
         score_100 = max(0.0, min(100.0, calibrate_logit(logit, _band_knots)))
         score = round(score_100 / 100.0, 4)
         raw_prob = 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, logit))))
-        window_note = ""
-        if sampled_tail:
-            window_note = f"; long text trimmed: head+tail sampled ({raw_tokens} tokens, middle omitted)"
-        elif trimmed:
-            window_note = f"; long text trimmed to first {_max_tokens} of {raw_tokens} tokens"
+        window_note = (
+            f"; trimmed to first {_max_tokens} of {raw_tokens} tokens"
+            if trimmed
+            else ""
+        )
         return EngineResult(
             engine_name=self.name,
             score=score,
             verdict=score_to_engine_verdict(score),
             details=(
-                f"307M multilingual ONNX model (0.992 EN / 0.953 14-lang AUC) "
+                f"140M multilingual fast ONNX model (0.985 EN / 0.944 14-lang AUC) "
                 f"· {len(ids)} tokens (raw p={raw_prob:.2f}){window_note}"
             ),
             description=self.description,

@@ -96,10 +96,10 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
             assert report.engines_flagged >= 1
             assert any(r.engine_name == "SlopTotal Multilingual Fast" for r in report.engine_results)
 
-            # Report notes disclose fast mode + long-text center trimming
+            # Report notes disclose fast mode + long-text trimming (512 tokens)
             notes = _report_notes(report)
-            assert any("informational signals" in n for n in notes)
-            assert any("middle of very long documents" in n for n in notes)
+            assert any("informational only" in n for n in notes)
+            assert any("512 tokens" in n for n in notes)
 
             # Second call hits FAST_ONNX_TAG cache
             out2 = await analyzer.run_fast_onnx_report(sample_text, source_type="text")
@@ -113,14 +113,23 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
             )
             assert full_cached is None
 
-        # Fail-safe fallback on runtime error returns None cleanly
+        # Long text (> SHORT_LANE_WORDS) skips ONNX completely without touching engine
+        long_text = " ".join(["procurement"] * (analyzer.SHORT_LANE_WORDS + 20))
+        with patch.object(analyzer._fast_onnx_engine, "analyze") as mock_analyze:
+            assert await analyzer.run_fast_onnx_report(long_text, source_type="text") is None
+            mock_analyze.assert_not_called()
+
+        # Fail-safe fallback on runtime error returns None cleanly and triggers 300s cooldown
+        reset_fast_onnx_state()
         other_text = sample_text + " Extra sentence to avoid hitting previous cache."
         with patch.object(
             analyzer._fast_onnx_engine, "analyze", side_effect=RuntimeError("weights missing")
         ):
             assert await analyzer.run_fast_onnx_report(other_text, source_type="text") is None
+        assert fast_mod._load_failed_until > time.monotonic()
 
-        # Timeout falls back cleanly instead of hanging
+        # Timeout falls back cleanly AND activates the 300s cooldown
+        reset_fast_onnx_state()
         monkeypatch.setattr(analyzer, "FAST_ONNX_TIMEOUT_SECS", 0.05)
 
         def _slow(_text: str):
@@ -130,6 +139,8 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
         timeout_text = other_text + " One more sentence for timeout test."
         with patch.object(analyzer._fast_onnx_engine, "analyze", side_effect=_slow):
             assert await analyzer.run_fast_onnx_report(timeout_text, source_type="text") is None
+        assert fast_mod._load_failed_until > time.monotonic()
+        reset_fast_onnx_state()
 
     asyncio.run(_run())
 
@@ -174,6 +185,28 @@ def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(m
             hold_gate.set()
             await asyncio.sleep(0.05)
             assert qm.queue_status()["short"]["active"] == 0
+        finally:
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def test_queue_ticket_returns_http_error_when_fallback_rejected():
+    from fastapi.responses import JSONResponse
+    from app.routes.queue import api_queue_ticket
+
+    async def _run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        try:
+            qm._results["t_err_429"] = {
+                "result": {"error": "Server overloaded — short queue full", "retry_after": 5},
+                "expires": time.monotonic() + 60,
+            }
+            req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm)))
+            resp = await api_queue_ticket(req, "t_err_429")
+            assert isinstance(resp, JSONResponse)
+            assert resp.status_code == 429
         finally:
             await qm.stop()
 
