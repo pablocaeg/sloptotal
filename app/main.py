@@ -3,6 +3,13 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
+# Pin the main thread to the heavy CPUs first, so every thread started from
+# here on (torch, executors) inherits that mask and the fast model keeps its own
+# CPUs (SLOPTOTAL_FAST_RESERVED_CPUS, app/cpu_reservation.py).
+from app import cpu_reservation
+
+cpu_reservation.apply()
+
 # Auto-detect hardware and configure before any model loading.
 # Explicit env vars (e.g. for production) always override autoconfig.
 from app.autoconfig import format_banner, get_device, run_autoconfig
@@ -20,11 +27,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.analyzer import (
+    FAST_QUEUE,
+    _max_fast,
     _max_full,
     _max_short,
     _max_snippet,
     get_engine_list,
     shutdown_analyzer,
+    warm_fast_onnx,
 )
 from app.config import FIRST_PARTY_ORIGINS, STATIC_DIR, TEMPLATES_DIR
 from app.database import (
@@ -67,12 +77,15 @@ async def lifespan(app: FastAPI):
     retention_task = asyncio.create_task(_retention_loop())
 
     _preload_models()
+    warm_fast_onnx()
 
     queue_manager = QueueManager(
         max_snippet=_max_snippet,
         max_quick=_max_snippet,
         max_full=_max_full,
         max_short=_max_short,
+        max_fast=_max_fast,
+        fast_queue=FAST_QUEUE,
     )
     await queue_manager.start()
     app.state.queue_manager = queue_manager
