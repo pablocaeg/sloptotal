@@ -440,8 +440,6 @@ async def run_fast_onnx_report(
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")
                 return cached.id, True
 
-    if count_words(text) > SHORT_LANE_WORDS:
-        return None
     if not is_fast_onnx_available():
         return None
 

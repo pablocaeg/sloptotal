@@ -36,22 +36,33 @@ class _QueueItem:
 
     __slots__ = (
         "ticket_id",
+        "endpoint",
         "priority",
         "payload",
         "execute_fn",
         "future",
         "enqueued_at",
+        "cancelled",
+        "counted_in_queue",
     )
 
     def __init__(
-        self, ticket_id: str, priority: int, payload: Any, execute_fn: ExecuteFn
+        self,
+        ticket_id: str,
+        endpoint: str,
+        priority: int,
+        payload: Any,
+        execute_fn: ExecuteFn,
     ):
         self.ticket_id = ticket_id
+        self.endpoint = endpoint
         self.priority = priority
         self.payload = payload
         self.execute_fn = execute_fn
         self.future: asyncio.Future = asyncio.get_running_loop().create_future()
         self.enqueued_at = time.monotonic()
+        self.cancelled = False
+        self.counted_in_queue = True
 
     def __lt__(self, other: _QueueItem) -> bool:
         return self.priority < other.priority
@@ -214,6 +225,7 @@ class QueueManager:
             ticket_id = uuid.uuid4().hex[:16]
             item = _QueueItem(
                 ticket_id=ticket_id,
+                endpoint=endpoint,
                 priority=int(time.monotonic() * 1000),  # FIFO via timestamp
                 payload=payload,
                 execute_fn=execute_fn,
@@ -276,6 +288,35 @@ class QueueManager:
 
         return None
 
+    def cancel(
+        self, ticket_id: str | None, endpoints: tuple[str, ...] | None = None
+    ) -> bool:
+        """Cancel a queued ticket before it starts running.
+
+        Frees its queue slot immediately so waiting callers move up and new
+        callers can enter. Safe no-op if the ticket already started, finished,
+        does not exist, or belongs to another lane when `endpoints` is given.
+        """
+        if not ticket_id:
+            return False
+        item = self._tickets.get(ticket_id)
+        if item is None or item.cancelled:
+            return False
+        if endpoints is not None and item.endpoint not in endpoints:
+            return False
+        self._tickets.pop(ticket_id, None)
+        item.cancelled = True
+        if item.counted_in_queue:
+            item.counted_in_queue = False
+            cap = self._capacities.get(item.endpoint)
+            if cap is not None:
+                cap.queue_size = max(0, cap.queue_size - 1)
+        for k in [k for k, v in self._dedup.items() if v == ticket_id]:
+            del self._dedup[k]
+        if not item.future.done():
+            item.future.cancel()
+        return True
+
     def queue_status(self) -> dict:
         """Overall capacity info for all endpoints."""
         return {name: cap.status_dict() for name, cap in self._capacities.items()}
@@ -287,13 +328,20 @@ class QueueManager:
     def _position_of(self, endpoint: str, ticket_id: str) -> int:
         """Position in line (1 = next to start). 0 if the ticket is not waiting."""
         waiting_first = self._next.get(endpoint)
-        if waiting_first is not None and waiting_first.ticket_id == ticket_id:
-            return 1
-        offset = 1 if waiting_first is not None else 0
+        if waiting_first is not None and not waiting_first.cancelled:
+            if waiting_first.ticket_id == ticket_id:
+                return 1
+            offset = 1
+        else:
+            offset = 0
         q = self._queues.get(endpoint)
         if not q:
             return 0
-        ordered = sorted(item for _pri, item in list(q._queue) if item is not None)
+        ordered = sorted(
+            item
+            for _pri, item in list(q._queue)
+            if item is not None and not item.cancelled
+        )
         for index, item in enumerate(ordered, start=1):
             if item.ticket_id == ticket_id:
                 return index + offset
@@ -347,7 +395,12 @@ class QueueManager:
             if item is None:  # sentinel
                 return
 
-            cap.queue_size = max(0, cap.queue_size - 1)
+            if item.counted_in_queue:
+                item.counted_in_queue = False
+                cap.queue_size = max(0, cap.queue_size - 1)
+            if item.cancelled:
+                continue
+
             self._next[endpoint] = item
             try:
                 await slots.acquire()
@@ -355,6 +408,9 @@ class QueueManager:
                 return
             finally:
                 self._next[endpoint] = None
+            if item.cancelled:
+                slots.release()
+                continue
             cap.active += 1
             start = time.monotonic()
 

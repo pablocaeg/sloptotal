@@ -125,14 +125,19 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
             )
             assert full_cached is None
 
-        # Long text (> SHORT_LANE_WORDS) skips ONNX completely without touching engine
-        long_text = " ".join(["procurement"] * (analyzer.SHORT_LANE_WORDS + 20))
-        with patch.object(analyzer._fast_onnx_engine, "analyze_timed") as mock_analyze:
-            assert (
-                await analyzer.run_fast_onnx_report(long_text, source_type="text")
-                is None
+        # Long text (> SHORT_LANE_WORDS) ALSO runs via fast ONNX (capped at 512 tokens inside engine)
+        long_text = (
+            " ".join(["procurement"] * (analyzer.SHORT_LANE_WORDS + 20)) + f" {nonce}"
+        )
+        with patch.object(
+            analyzer._fast_onnx_engine, "analyze_timed", return_value=fake_result
+        ) as mock_analyze:
+            out_long = await analyzer.run_fast_onnx_report(
+                long_text, source_type="text"
             )
-            mock_analyze.assert_not_called()
+            assert out_long is not None
+            assert out_long[1] is False
+            mock_analyze.assert_called_once()
 
         # A runtime error returns None cleanly (caller falls back) and counts as
         # one failure; the cooldown needs FAILURES_TO_COOLDOWN in a row
@@ -400,6 +405,191 @@ def test_full_fast_lane_answers_202_then_429_and_never_uses_full_or_short(
             assert await running == {"status": "started", "report_id": "fastrep"}
         finally:
             gate.set()
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def test_long_text_fast_jump_runs_on_fast_lane_and_cancels_full_ticket(monkeypatch):
+    """A >SHORT_LANE_WORDS text queued in 'full' can jump to 'fast', get an instant
+    result without touching 'full', and cancel its waiting 'full' ticket immediately
+    so callers behind it move up and the heavy slot is never wasted."""
+    import json
+
+    import app.analyzer as analyzer
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(
+            max_snippet=1,
+            max_quick=1,
+            max_full=1,
+            max_short=1,
+            max_fast=2,
+            fast_queue=4,
+        )
+        await qm.start()
+        full_gate = asyncio.Event()
+        executed_full: list[str] = []
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+
+            async def _fake_start(
+                text,
+                source_type="text",
+                source="",
+                _queue_managed=False,
+                lane="full",
+                fast=False,
+            ):
+                executed_full.append(text[:16])
+                return f"fullrep-{len(executed_full)}", False
+
+            async def _fake_wait(_rid: str):
+                await full_gate.wait()
+
+            monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
+            monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
+            monkeypatch.setattr(
+                web_routes,
+                "run_fast_onnx_report",
+                AsyncMock(return_value=("fastlongrep1", False)),
+            )
+
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+
+            def long_text(tag: str) -> str:
+                return f"{tag} " + " ".join(
+                    ["document"] * (analyzer.SHORT_LANE_WORDS + 40)
+                )
+
+            # 1) Occupy the single 'full' slot
+            r0 = await api_web_analyze(
+                req, WebAnalyzeRequest(text=long_text("JOB0"), fast=False)
+            )
+            assert r0 == {"status": "started", "report_id": "fullrep-1"}
+
+            # 2) Queue two more long texts behind it: JOB1 (pos 1) and JOB2 (pos 2)
+            r1 = await api_web_analyze(
+                req, WebAnalyzeRequest(text=long_text("JOB1"), fast=False)
+            )
+            r2 = await api_web_analyze(
+                req, WebAnalyzeRequest(text=long_text("JOB2"), fast=False)
+            )
+            assert r1.status_code == 202 and r2.status_code == 202
+            t1 = json.loads(r1.body)["ticket_id"]
+            t2 = json.loads(r2.body)["ticket_id"]
+            assert qm.get_ticket_status(t2)["position"] == 2
+
+            # 3) JOB1 jumps to fast passing cancel_ticket_id=t1
+            jump = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(
+                    text=long_text("JOB1"), fast=True, cancel_ticket_id=t1
+                ),
+            )
+            assert jump == {"status": "started", "report_id": "fastlongrep1"}
+            # t1 is cancelled immediately; JOB2 moves up to position 1
+            assert qm.get_ticket_status(t1) is None
+            assert qm.get_ticket_status(t2)["position"] == 1
+            assert qm.queue_status()["full"]["queued"] == 1
+            # Cancelling unknown or wrong-lane ticket is a safe no-op
+            assert qm.cancel("does-not-exist") is False
+            assert qm.cancel(t2, endpoints=("fast",)) is False
+
+            # 4) Release JOB0: worker must skip cancelled JOB1 and run ONLY JOB2
+            full_gate.set()
+            await asyncio.sleep(0.1)
+            assert any(tag.startswith("JOB0") for tag in executed_full)
+            assert any(tag.startswith("JOB2") for tag in executed_full)
+            assert not any(tag.startswith("JOB1") for tag in executed_full)
+            assert qm.queue_status()["full"]["queued"] == 0
+        finally:
+            full_gate.set()
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def test_failed_fast_jump_preserves_original_full_ticket(monkeypatch):
+    """If the fast lane is full (429), the caller's original full ticket stays intact."""
+    import json
+
+    import app.analyzer as analyzer
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(
+            max_snippet=1,
+            max_quick=1,
+            max_full=1,
+            max_short=1,
+            max_fast=1,
+            fast_queue=0,
+        )
+        await qm.start()
+        full_gate = asyncio.Event()
+        fast_gate = asyncio.Event()
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+
+            async def _fake_start(*a, **k):
+                return "fullrep", False
+
+            async def _fake_wait(_rid: str):
+                await full_gate.wait()
+
+            async def _slow_fast(*a, **k):
+                await fast_gate.wait()
+                return ("fastrep", False)
+
+            monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
+            monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
+            monkeypatch.setattr(web_routes, "run_fast_onnx_report", _slow_fast)
+
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+            long_a = "A " + " ".join(["essay"] * (analyzer.SHORT_LANE_WORDS + 20))
+            long_b = "B " + " ".join(["essay"] * (analyzer.SHORT_LANE_WORDS + 20))
+
+            # Fill 'full' active slot and queue long_b
+            await api_web_analyze(req, WebAnalyzeRequest(text=long_a, fast=False))
+            queued_b = await api_web_analyze(
+                req, WebAnalyzeRequest(text=long_b, fast=False)
+            )
+            assert queued_b.status_code == 202
+            tb = json.loads(queued_b.body)["ticket_id"]
+
+            # Saturate 'fast' lane (max_fast=1, fast_queue=0)
+            fast_holder = asyncio.create_task(
+                api_web_analyze(
+                    req,
+                    WebAnalyzeRequest(
+                        text="Holding the only fast slot right now with enough characters.",
+                        fast=True,
+                    ),
+                )
+            )
+            await asyncio.sleep(0.05)
+
+            # Jump from tb gets 429; tb must remain queued!
+            rejected = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(text=long_b, fast=True, cancel_ticket_id=tb),
+            )
+            assert rejected.status_code == 429
+            assert qm.get_ticket_status(tb)["status"] == "queued"
+
+            fast_gate.set()
+            await fast_holder
+        finally:
+            full_gate.set()
+            fast_gate.set()
             await qm.stop()
 
     asyncio.run(_run())

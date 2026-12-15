@@ -8,8 +8,6 @@ from starlette.responses import StreamingResponse
 
 from app.analyzer import (
     FAST_ONNX_TAG,
-    SHORT_LANE_WORDS,
-    count_words,
     get_engine_list,
     get_engine_list_rich,
     get_report,
@@ -228,16 +226,13 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 _execute_standard,
             )
 
-        # Opt-in fast ONNX path: only for short texts (<= SHORT_LANE_WORDS, <= 512
-        # tokens). Bursts wait in their own bounded "fast" lane (202 + ticket, 429
-        # when full), never in full/short; only a real model failure falls back
-        # there. Longer texts go straight to the standard lane.
-        if (
-            req.fast
-            and FAST_ONNX_ENABLED
-            and count_words(content) <= SHORT_LANE_WORDS
-            and is_fast_onnx_available()
-        ):
+        # Opt-in fast ONNX path: any text length (the 140M ONNX engine caps at
+        # FAST_MAX_TOKENS=512 tokens, so CPU time stays ~0.4s constant even on
+        # long essays). Bursts wait in their own bounded "fast" lane (202 +
+        # ticket, 429 when full), never in full/short; only a real model failure
+        # falls back there. When a queued caller jumps from full/short to fast,
+        # cancel their old ticket once fast accepts the job.
+        if req.fast and FAST_ONNX_ENABLED and is_fast_onnx_available():
             if not queue_manager:
                 fast_out = await run_fast_onnx_report(
                     content, source_type=source_type, source=source
@@ -288,6 +283,10 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 if fast_resp["status"] == "completed":
                     fres = fast_resp["result"]
                     if fres.get("report_id"):
+                        if req.cancel_ticket_id:
+                            queue_manager.cancel(
+                                req.cancel_ticket_id, endpoints=("full", "short")
+                            )
                         return {
                             "status": "started",
                             "report_id": fres["report_id"],
@@ -319,6 +318,10 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                             status_code=429,
                         )
                 elif fast_resp["status"] == "queued":
+                    if req.cancel_ticket_id:
+                        queue_manager.cancel(
+                            req.cancel_ticket_id, endpoints=("full", "short")
+                        )
                     return JSONResponse(fast_resp, status_code=202)
                 elif fast_resp["status"] == "rejected":
                     return JSONResponse(
