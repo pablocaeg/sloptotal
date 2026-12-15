@@ -11,11 +11,18 @@ from app.analyzer import (
     get_engine_list_rich,
     get_report,
     lane_for,
+    run_fast_onnx_report,
     start_analysis,
     stream_results,
     wait_until_done,
 )
-from app.config import SCORE_CLEAN, SCORE_LIKELY_AI, SCORE_LOW_RISK, SCORE_SUSPICIOUS
+from app.config import (
+    FAST_ONNX_ENABLED,
+    SCORE_CLEAN,
+    SCORE_LIKELY_AI,
+    SCORE_LOW_RISK,
+    SCORE_SUSPICIOUS,
+)
 from app.schemas import WebAnalyzeRequest
 from app.scraper import extract_text_from_url
 
@@ -162,6 +169,56 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 {"error": "Please provide a URL or paste some text to analyze."},
                 status_code=400,
             )
+
+        # Opt-in fast ONNX path: runs in the 4-slot quick lane (~0.4s) without
+        # touching the 2-slot full lane, with transparent fallback on any error.
+        if req.fast and FAST_ONNX_ENABLED:
+            if not queue_manager:
+                fast_out = await run_fast_onnx_report(
+                    content, source_type=source_type, source=source
+                )
+                if fast_out is not None:
+                    return {"status": "started", "report_id": fast_out[0]}
+            else:
+                from app.cache import compute_text_hash
+
+                fast_hash = compute_text_hash(content) + ":fast_onnx"
+
+                async def _execute_fast(payload):
+                    out = await run_fast_onnx_report(
+                        payload["text"],
+                        source_type=payload["source_type"],
+                        source=payload["source"],
+                    )
+                    if out is None:
+                        return {"fallback": True}
+                    return {"report_id": out[0]}
+
+                fast_resp = await queue_manager.submit(
+                    "quick",
+                    {
+                        "text": content,
+                        "source_type": source_type,
+                        "source": source,
+                    },
+                    fast_hash,
+                    _execute_fast,
+                )
+                if fast_resp["status"] == "completed" and fast_resp["result"].get("report_id"):
+                    return {
+                        "status": "started",
+                        "report_id": fast_resp["result"]["report_id"],
+                    }
+                elif fast_resp["status"] == "queued":
+                    return JSONResponse(fast_resp, status_code=202)
+                elif fast_resp["status"] == "rejected":
+                    return JSONResponse(
+                        {
+                            "error": fast_resp["error"],
+                            "retry_after": fast_resp.get("retry_after", 5),
+                        },
+                        status_code=429,
+                    )
 
         if not queue_manager:
             report_id, is_cached = await start_analysis(
