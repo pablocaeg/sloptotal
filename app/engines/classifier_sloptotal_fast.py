@@ -80,6 +80,10 @@ _HOMOGLYPHS = str.maketrans(
 
 FAST_MAX_TOKENS = 512
 _LOAD_RETRY_SECS = 300.0
+# Real model failures (load error, inference exception, one inference over the
+# timeout) in a row before fast mode is switched off for _LOAD_RETRY_SECS. Time
+# spent waiting for a turn never counts: that is the fast lane's queue.
+FAILURES_TO_COOLDOWN = 3
 _REQUIRED_META = ("calibration.json", "tokenizer.json")
 _ONNX_CANDIDATES = ("onnx/model.onnx", "onnx/model_int8.onnx")
 
@@ -90,6 +94,8 @@ _max_tokens = FAST_MAX_TOKENS
 _model_load_lock = threading.Lock()
 _load_failed_until = 0.0
 _load_last_error = ""
+_consecutive_failures = 0
+_failure_lock = threading.Lock()
 _lock = FairLock()
 
 
@@ -101,14 +107,32 @@ def _resolve_onnx_path(base: Path) -> Path | None:
     return None
 
 
-def mark_fast_onnx_failed(reason: str) -> None:
-    """Activate the 300s cooldown after a load failure, inference error, or timeout."""
-    global _load_failed_until, _load_last_error
-    _load_failed_until = time.monotonic() + _LOAD_RETRY_SECS
-    _load_last_error = reason[:200]
+def mark_fast_onnx_failed(reason: str) -> bool:
+    """Count one real model failure; after FAILURES_TO_COOLDOWN in a row, switch
+    fast mode off for _LOAD_RETRY_SECS. Returns True when that cooldown starts."""
+    global _load_failed_until, _load_last_error, _consecutive_failures
+    with _failure_lock:
+        _consecutive_failures += 1
+        _load_last_error = reason[:200]
+        failures = _consecutive_failures
+        if failures < FAILURES_TO_COOLDOWN:
+            log.warning(
+                f"Fast ONNX failure {failures}/{FAILURES_TO_COOLDOWN}: {_load_last_error}"
+            )
+            return False
+        _consecutive_failures = 0
+        _load_failed_until = time.monotonic() + _LOAD_RETRY_SECS
     log.warning(
-        f"Fast ONNX marked unavailable for {int(_LOAD_RETRY_SECS)}s: {_load_last_error}"
+        f"Fast ONNX marked unavailable for {int(_LOAD_RETRY_SECS)}s after "
+        f"{failures} failures in a row: {_load_last_error}"
     )
+    return True
+
+
+def mark_fast_onnx_ok() -> None:
+    """A successful inference resets the run of failures."""
+    global _consecutive_failures
+    _consecutive_failures = 0
 
 
 def reset_fast_onnx_state() -> None:
@@ -119,8 +143,10 @@ def reset_fast_onnx_state() -> None:
         _band_knots, \
         _max_tokens, \
         _load_failed_until, \
-        _load_last_error
+        _load_last_error, \
+        _consecutive_failures
     with _model_load_lock:
+        _consecutive_failures = 0
         _session = None
         _tokenizer = None
         _band_knots = None
@@ -244,11 +270,9 @@ def _load_model():
             log.info(f"Loaded SlopTotal Multilingual Fast ONNX from {local_dir}")
             return _session
         except Exception as exc:
-            _load_failed_until = time.monotonic() + _LOAD_RETRY_SECS
-            _load_last_error = f"{type(exc).__name__}: {exc}"
-            log.warning(
-                f"Fast ONNX load failed (cooldown {int(_LOAD_RETRY_SECS)}s): {_load_last_error}"
-            )
+            # The caller counts it (mark_fast_onnx_failed); three in a row start
+            # the cooldown.
+            log.warning(f"Fast ONNX load failed: {type(exc).__name__}: {exc}")
             raise
 
 
@@ -288,9 +312,16 @@ class ClassifierSlopTotalFastEngine(BaseEngine):
         return "https://huggingface.co/sloptotal/multilingual-fast-ai-detector-small"
 
     def analyze(self, text: str) -> EngineResult:
+        return self.analyze_timed(text)
+
+    def analyze_timed(self, text: str, on_start=None) -> EngineResult:
+        """analyze(), calling on_start() once the model is loaded and this text
+        has the model to itself, so a caller can time the inference alone."""
         _load_model()
         clean = normalize_for_fast_detector(text)
         with _lock:
+            if on_start is not None:
+                on_start()
             enc = _tokenizer.encode(clean)
             raw_tokens = len(enc.ids)
             if raw_tokens == 0:

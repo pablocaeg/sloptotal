@@ -228,9 +228,10 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 _execute_standard,
             )
 
-        # Opt-in fast ONNX path: only for short texts (<= SHORT_LANE_WORDS, <= 512 tokens)
-        # so CPU latency stays <=1.5s and never stalls the quick lane. Longer texts go
-        # straight to the standard lane without attempting ONNX.
+        # Opt-in fast ONNX path: only for short texts (<= SHORT_LANE_WORDS, <= 512
+        # tokens). Bursts wait in their own bounded "fast" lane (202 + ticket, 429
+        # when full), never in full/short; only a real model failure falls back
+        # there. Longer texts go straight to the standard lane.
         if (
             req.fast
             and FAST_ONNX_ENABLED
@@ -256,9 +257,9 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                     )
                     if out is not None:
                         return {"report_id": out[0]}
-                    # Never run full/short analysis inside the quick lane: hand off
+                    # Never run full/short analysis inside the fast lane: hand off
                     # to queue_manager on full/short so concurrency limits stay intact
-                    # and the quick slot is released immediately.
+                    # and the fast slot is released immediately.
                     fb = await _submit_standard(
                         payload["text"],
                         payload["source_type"],
@@ -275,7 +276,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                     }
 
                 fast_resp = await queue_manager.submit(
-                    "quick",
+                    "fast",
                     {
                         "text": content,
                         "source_type": source_type,

@@ -38,7 +38,7 @@ def test_calibrate_logit_monotonic_bounds():
     assert calibrate_logit(-1.0, knots) < calibrate_logit(2.0, knots)
 
 
-def test_load_model_never_downloads_and_caches_failure_cooldown(monkeypatch, tmp_path):
+def test_load_model_never_downloads_and_cooldown_skips_disk(monkeypatch, tmp_path):
     reset_fast_onnx_state()
     monkeypatch.delenv("SLOPTOTAL_FAST_ONNX_DIR", raising=False)
     assert is_fast_onnx_available() is False
@@ -46,7 +46,10 @@ def test_load_model_never_downloads_and_caches_failure_cooldown(monkeypatch, tmp
     with pytest.raises(FileNotFoundError, match="SLOPTOTAL_FAST_ONNX_DIR"):
         fast_mod._load_model()
 
-    # Subsequent call during cooldown fails immediately without touching disk
+    # Once the caller has counted enough failures, a call during the cooldown
+    # fails immediately without touching disk
+    for _ in range(fast_mod.FAILURES_TO_COOLDOWN):
+        fast_mod.mark_fast_onnx_failed("load")
     assert is_fast_onnx_available() is False
     with pytest.raises(RuntimeError, match="cooldown"):
         fast_mod._load_model()
@@ -86,7 +89,7 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
         await database.init_database()
         monkeypatch.setattr(analyzer, "is_fast_onnx_available", lambda: True)
         with patch.object(
-            analyzer._fast_onnx_engine, "analyze", return_value=fake_result
+            analyzer._fast_onnx_engine, "analyze_timed", return_value=fake_result
         ):
             out1 = await analyzer.run_fast_onnx_report(sample_text, source_type="text")
             assert out1 is not None
@@ -124,42 +127,49 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
 
         # Long text (> SHORT_LANE_WORDS) skips ONNX completely without touching engine
         long_text = " ".join(["procurement"] * (analyzer.SHORT_LANE_WORDS + 20))
-        with patch.object(analyzer._fast_onnx_engine, "analyze") as mock_analyze:
+        with patch.object(analyzer._fast_onnx_engine, "analyze_timed") as mock_analyze:
             assert (
                 await analyzer.run_fast_onnx_report(long_text, source_type="text")
                 is None
             )
             mock_analyze.assert_not_called()
 
-        # Fail-safe fallback on runtime error returns None cleanly and triggers 300s cooldown
+        # A runtime error returns None cleanly (caller falls back) and counts as
+        # one failure; the cooldown needs FAILURES_TO_COOLDOWN in a row
         reset_fast_onnx_state()
         other_text = sample_text + " Extra sentence to avoid hitting previous cache."
         with patch.object(
             analyzer._fast_onnx_engine,
-            "analyze",
+            "analyze_timed",
             side_effect=RuntimeError("weights missing"),
         ):
             assert (
                 await analyzer.run_fast_onnx_report(other_text, source_type="text")
                 is None
             )
-        assert fast_mod._load_failed_until > time.monotonic()
+        assert fast_mod._consecutive_failures == 1
+        assert fast_mod._load_failed_until < time.monotonic()
 
-        # Timeout falls back cleanly AND activates the 300s cooldown
+        # An inference over the limit falls back cleanly and counts as a failure
         reset_fast_onnx_state()
         monkeypatch.setattr(analyzer, "FAST_ONNX_TIMEOUT_SECS", 0.05)
 
-        def _slow(_text: str):
+        def _slow(_text: str, on_start=None):
+            if on_start:
+                on_start()
             time.sleep(0.25)
             return fake_result
 
         timeout_text = other_text + " One more sentence for timeout test."
-        with patch.object(analyzer._fast_onnx_engine, "analyze", side_effect=_slow):
+        with patch.object(
+            analyzer._fast_onnx_engine, "analyze_timed", side_effect=_slow
+        ):
             assert (
                 await analyzer.run_fast_onnx_report(timeout_text, source_type="text")
                 is None
             )
-        assert fast_mod._load_failed_until > time.monotonic()
+        assert fast_mod._consecutive_failures == 1
+        assert fast_mod._load_failed_until < time.monotonic()
         reset_fast_onnx_state()
 
     asyncio.run(_run())
@@ -210,9 +220,9 @@ def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(
             resp = await api_web_analyze(req, body)
             assert resp == {"status": "started", "report_id": "stdrep123456"}
 
-            # Quick lane slot must be released immediately; standard lane holds the full scan!
+            # Fast lane slot must be released immediately; standard lane holds the full scan!
             status = qm.queue_status()
-            assert status["quick"]["active"] == 0
+            assert status["fast"]["active"] == 0
             assert status["short"]["active"] == 1
 
             hold_gate.set()
@@ -247,6 +257,149 @@ def test_queue_ticket_returns_http_error_when_fallback_rejected():
             assert isinstance(resp, JSONResponse)
             assert resp.status_code == 429
         finally:
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def _fake_fast(score: float = 0.2) -> EngineResult:
+    return EngineResult(
+        engine_name="SlopTotal Multilingual Fast",
+        score=score,
+        verdict=score_to_engine_verdict(score),
+        details="test",
+        description="test",
+    )
+
+
+def test_burst_waiting_for_the_model_never_times_out_or_disables(monkeypatch):
+    """16 at once on one thread: each waits far longer than the timeout, but
+    only the inference itself is timed, so none fails and fast mode stays on."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    import app.analyzer as analyzer
+
+    reset_fast_onnx_state()
+    executor = ThreadPoolExecutor(max_workers=2)
+    monkeypatch.setattr(analyzer, "_fast_model_executor", executor)
+    monkeypatch.setattr(analyzer, "FAST_ONNX_TIMEOUT_SECS", 0.2)
+    model = threading.Lock()  # the model is used by one text at a time
+
+    def _infer(_text, on_start=None):
+        with model:
+            if on_start:
+                on_start()
+            time.sleep(0.05)
+        return _fake_fast()
+
+    async def _run():
+        with patch.object(
+            analyzer._fast_onnx_engine, "analyze_timed", side_effect=_infer
+        ):
+            t0 = time.monotonic()
+            results = await asyncio.gather(
+                *(analyzer.fast_model_score(f"text {i}") for i in range(16))
+            )
+            return results, time.monotonic() - t0
+
+    try:
+        results, elapsed = asyncio.run(_run())
+    finally:
+        executor.shutdown(wait=True)
+    assert elapsed > 0.2 * 2  # the last ones waited well past the timeout
+    assert all(r is not None for r in results)
+    assert fast_mod._consecutive_failures == 0
+    assert fast_mod._load_failed_until == 0.0
+
+
+def test_three_failures_in_a_row_disable_and_a_success_resets(monkeypatch):
+    import app.analyzer as analyzer
+
+    reset_fast_onnx_state()
+    outcomes = iter(
+        [RuntimeError("boom"), RuntimeError("boom"), "ok"]
+        + [RuntimeError("boom")] * fast_mod.FAILURES_TO_COOLDOWN
+    )
+
+    def _infer(_text, on_start=None):
+        outcome = next(outcomes)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return _fake_fast()
+
+    async def _run():
+        with patch.object(
+            analyzer._fast_onnx_engine, "analyze_timed", side_effect=_infer
+        ):
+            assert await analyzer.fast_model_score("a") is None
+            assert await analyzer.fast_model_score("b") is None
+            assert fast_mod._load_failed_until == 0.0
+            assert await analyzer.fast_model_score("c") is not None  # resets
+            for i in range(fast_mod.FAILURES_TO_COOLDOWN - 1):
+                assert await analyzer.fast_model_score(f"d{i}") is None
+                assert fast_mod._load_failed_until == 0.0
+            assert await analyzer.fast_model_score("last") is None
+
+    asyncio.run(_run())
+    assert fast_mod._load_failed_until > time.monotonic()
+    reset_fast_onnx_state()
+
+
+def test_full_fast_lane_answers_202_then_429_and_never_uses_full_or_short(
+    monkeypatch,
+):
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(
+            max_snippet=1,
+            max_quick=1,
+            max_full=1,
+            max_short=1,
+            max_fast=1,
+            fast_queue=2,
+        )
+        await qm.start()
+        gate = asyncio.Event()
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+
+            async def _slow_fast(text, source_type="text", source=""):
+                await gate.wait()
+                return ("fastrep", False)
+
+            async def _no_standard(*a, **k):
+                raise AssertionError("fast burst must not use full/short")
+
+            monkeypatch.setattr(web_routes, "run_fast_onnx_report", _slow_fast)
+            monkeypatch.setattr(web_routes, "start_analysis", _no_standard)
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+
+            def body(i):
+                return WebAnalyzeRequest(
+                    text=f"Sample paragraph number {i} with well over fifty characters in it.",
+                    fast=True,
+                )
+
+            running = asyncio.create_task(api_web_analyze(req, body(0)))
+            await asyncio.sleep(0.05)
+            queued = [await api_web_analyze(req, body(i)) for i in (1, 2)]
+            assert [r.status_code for r in queued] == [202, 202]
+            rejected = await api_web_analyze(req, body(3))
+            assert rejected.status_code == 429
+            assert b"retry_after" in rejected.body
+            status = qm.queue_status()
+            assert status["full"]["active"] == status["short"]["active"] == 0
+            assert status["full"]["queued"] == status["short"]["queued"] == 0
+
+            gate.set()
+            assert await running == {"status": "started", "report_id": "fastrep"}
+        finally:
+            gate.set()
             await qm.stop()
 
     asyncio.run(_run())

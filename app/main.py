@@ -27,6 +27,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.analyzer import (
+    FAST_QUEUE,
+    _max_fast,
     _max_full,
     _max_short,
     _max_snippet,
@@ -82,6 +84,8 @@ async def lifespan(app: FastAPI):
         max_quick=_max_snippet,
         max_full=_max_full,
         max_short=_max_short,
+        max_fast=_max_fast,
+        fast_queue=FAST_QUEUE,
     )
     await queue_manager.start()
     app.state.queue_manager = queue_manager
