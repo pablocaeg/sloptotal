@@ -19,16 +19,16 @@ from app.analyzer import (
     stream_results,
     wait_until_done,
 )
-from app.engines.classifier_sloptotal_fast import (
-    FAST_MAX_TOKENS,
-    is_fast_onnx_available,
-)
 from app.config import (
     FAST_ONNX_ENABLED,
     SCORE_CLEAN,
     SCORE_LIKELY_AI,
     SCORE_LOW_RISK,
     SCORE_SUSPICIOUS,
+)
+from app.engines.classifier_sloptotal_fast import (
+    FAST_MAX_TOKENS,
+    is_fast_onnx_available,
 )
 from app.schemas import WebAnalyzeRequest
 from app.scraper import extract_text_from_url

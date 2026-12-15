@@ -61,6 +61,7 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
     monkeypatch,
 ):
     import uuid
+
     import app.analyzer as analyzer
     import app.database as database
 
@@ -193,6 +194,7 @@ def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(m
 
 def test_queue_ticket_returns_http_error_when_fallback_rejected():
     from fastapi.responses import JSONResponse
+
     from app.routes.queue import api_queue_ticket
 
     async def _run():
