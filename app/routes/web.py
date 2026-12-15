@@ -106,7 +106,11 @@ def _report_notes(report) -> list[str]:
             "Your text was longer than the analysis limit, so the analysis covers the part shown here."
         )
     fast_entry = next(
-        (r for r in (report.engine_results or []) if r.engine_name == "SlopTotal Multilingual Fast"),
+        (
+            r
+            for r in (report.engine_results or [])
+            if r.engine_name == "SlopTotal Multilingual Fast"
+        ),
         None,
     )
     if fast_entry is not None or getattr(report, "calibration", None) == FAST_ONNX_TAG:
@@ -203,7 +207,9 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 return {"report_id": rid}
             return {"report_id": rid, "_hold": wait_until_done(rid)}
 
-        async def _submit_standard(text_val: str, stype: str, src: str, fast_flag: bool):
+        async def _submit_standard(
+            text_val: str, stype: str, src: str, fast_flag: bool
+        ):
             from app.cache import compute_text_hash
 
             # Fast and full requests for the same text must not share a ticket.
@@ -286,14 +292,29 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                             "report_id": fres["report_id"],
                         }
                     if fres.get("redirect_ticket_id"):
-                        redir = queue_manager.get_ticket_status(fres["redirect_ticket_id"])
-                        if redir and redir["status"] == "completed" and redir["result"].get("report_id"):
-                            return {"status": "started", "report_id": redir["result"]["report_id"]}
-                        payload_202 = {"ticket_id": fres["redirect_ticket_id"], **(redir or {"status": "queued"})}
+                        redir = queue_manager.get_ticket_status(
+                            fres["redirect_ticket_id"]
+                        )
+                        if (
+                            redir
+                            and redir["status"] == "completed"
+                            and redir["result"].get("report_id")
+                        ):
+                            return {
+                                "status": "started",
+                                "report_id": redir["result"]["report_id"],
+                            }
+                        payload_202 = {
+                            "ticket_id": fres["redirect_ticket_id"],
+                            **(redir or {"status": "queued"}),
+                        }
                         return JSONResponse(payload_202, status_code=202)
                     if fres.get("error"):
                         return JSONResponse(
-                            {"error": fres["error"], "retry_after": fres.get("retry_after", 5)},
+                            {
+                                "error": fres["error"],
+                                "retry_after": fres.get("retry_after", 5),
+                            },
                             status_code=429,
                         )
                 elif fast_resp["status"] == "queued":

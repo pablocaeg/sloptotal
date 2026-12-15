@@ -42,7 +42,9 @@ async def api_queue_ticket(request: Request, ticket_id: str):
             and isinstance(status.get("result"), dict)
             and status["result"].get("redirect_ticket_id")
         ):
-            status = queue_manager.get_ticket_status(status["result"]["redirect_ticket_id"])
+            status = queue_manager.get_ticket_status(
+                status["result"]["redirect_ticket_id"]
+            )
             continue
         break
     if status is None:

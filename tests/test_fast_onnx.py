@@ -22,7 +22,10 @@ from app.schemas import EngineResult, WebAnalyzeRequest, score_to_engine_verdict
 def test_normalize_strips_zero_width_and_folds_latin_homoglyphs():
     assert normalize_for_fast_detector("hello\u200bworld\ufeff!") == "helloworld!"
     spoofed = "This is \u0430 t\u0435st s\u0435nt\u0435nc\u0435 with hom\u043eglyphs."
-    assert normalize_for_fast_detector(spoofed) == "This is a test sentence with homoglyphs."
+    assert (
+        normalize_for_fast_detector(spoofed)
+        == "This is a test sentence with homoglyphs."
+    )
     russian = "Привет мир, это обычный текст на русском языке."
     assert normalize_for_fast_detector(russian) == russian
 
@@ -82,7 +85,9 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
     async def _run():
         await database.init_database()
         monkeypatch.setattr(analyzer, "is_fast_onnx_available", lambda: True)
-        with patch.object(analyzer._fast_onnx_engine, "analyze", return_value=fake_result):
+        with patch.object(
+            analyzer._fast_onnx_engine, "analyze", return_value=fake_result
+        ):
             out1 = await analyzer.run_fast_onnx_report(sample_text, source_type="text")
             assert out1 is not None
             rid1, cached1 = out1
@@ -95,7 +100,10 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
             assert report.overall_score == pytest.approx(42.0, abs=0.1)
             # Flagging threshold matches full pipeline (>= 0.4)
             assert report.engines_flagged >= 1
-            assert any(r.engine_name == "SlopTotal Multilingual Fast" for r in report.engine_results)
+            assert any(
+                r.engine_name == "SlopTotal Multilingual Fast"
+                for r in report.engine_results
+            )
 
             # Report notes disclose fast mode + long-text trimming (512 tokens)
             notes = _report_notes(report)
@@ -117,16 +125,24 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
         # Long text (> SHORT_LANE_WORDS) skips ONNX completely without touching engine
         long_text = " ".join(["procurement"] * (analyzer.SHORT_LANE_WORDS + 20))
         with patch.object(analyzer._fast_onnx_engine, "analyze") as mock_analyze:
-            assert await analyzer.run_fast_onnx_report(long_text, source_type="text") is None
+            assert (
+                await analyzer.run_fast_onnx_report(long_text, source_type="text")
+                is None
+            )
             mock_analyze.assert_not_called()
 
         # Fail-safe fallback on runtime error returns None cleanly and triggers 300s cooldown
         reset_fast_onnx_state()
         other_text = sample_text + " Extra sentence to avoid hitting previous cache."
         with patch.object(
-            analyzer._fast_onnx_engine, "analyze", side_effect=RuntimeError("weights missing")
+            analyzer._fast_onnx_engine,
+            "analyze",
+            side_effect=RuntimeError("weights missing"),
         ):
-            assert await analyzer.run_fast_onnx_report(other_text, source_type="text") is None
+            assert (
+                await analyzer.run_fast_onnx_report(other_text, source_type="text")
+                is None
+            )
         assert fast_mod._load_failed_until > time.monotonic()
 
         # Timeout falls back cleanly AND activates the 300s cooldown
@@ -139,14 +155,19 @@ def test_run_fast_onnx_report_persists_flag_threshold_notes_timeout_and_fallback
 
         timeout_text = other_text + " One more sentence for timeout test."
         with patch.object(analyzer._fast_onnx_engine, "analyze", side_effect=_slow):
-            assert await analyzer.run_fast_onnx_report(timeout_text, source_type="text") is None
+            assert (
+                await analyzer.run_fast_onnx_report(timeout_text, source_type="text")
+                is None
+            )
         assert fast_mod._load_failed_until > time.monotonic()
         reset_fast_onnx_state()
 
     asyncio.run(_run())
 
 
-def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(monkeypatch):
+def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(
+    monkeypatch,
+):
     import app.routes.web as web_routes
 
     async def _run():
@@ -155,11 +176,20 @@ def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(m
         try:
             monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
             monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
-            monkeypatch.setattr(web_routes, "run_fast_onnx_report", AsyncMock(return_value=None))
+            monkeypatch.setattr(
+                web_routes, "run_fast_onnx_report", AsyncMock(return_value=None)
+            )
 
             hold_gate = asyncio.Event()
 
-            async def _fake_start(text, source_type="text", source="", _queue_managed=False, lane="full", fast=False):
+            async def _fake_start(
+                text,
+                source_type="text",
+                source="",
+                _queue_managed=False,
+                lane="full",
+                fast=False,
+            ):
                 assert _queue_managed is True
                 assert lane in ("short", "full")
                 return "stdrep123456", False
@@ -170,7 +200,9 @@ def test_web_fallback_reenqueues_into_standard_lane_without_holding_quick_slot(m
             monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
             monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
 
-            req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm)))
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
             body = WebAnalyzeRequest(
                 text="This is a valid sample paragraph with well over fifty characters for fallback testing.",
                 fast=True,
@@ -202,10 +234,15 @@ def test_queue_ticket_returns_http_error_when_fallback_rejected():
         await qm.start()
         try:
             qm._results["t_err_429"] = {
-                "result": {"error": "Server overloaded — short queue full", "retry_after": 5},
+                "result": {
+                    "error": "Server overloaded — short queue full",
+                    "retry_after": 5,
+                },
                 "expires": time.monotonic() + 60,
             }
-            req = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm)))
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
             resp = await api_queue_ticket(req, "t_err_429")
             assert isinstance(resp, JSONResponse)
             assert resp.status_code == 429

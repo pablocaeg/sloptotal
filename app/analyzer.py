@@ -353,9 +353,7 @@ async def run_fast_onnx_report(
     loop = asyncio.get_event_loop()
     try:
         fast_result: EngineResult = await asyncio.wait_for(
-            loop.run_in_executor(
-                _snippet_executor, _fast_onnx_engine.analyze, text
-            ),
+            loop.run_in_executor(_snippet_executor, _fast_onnx_engine.analyze, text),
             timeout=FAST_ONNX_TIMEOUT_SECS,
         )
     except Exception as e:
@@ -367,7 +365,9 @@ async def run_fast_onnx_report(
     ]
     for key, engine in _FAST_INSTANT_ENGINES:
         try:
-            res = await loop.run_in_executor(_cheap_executor, _run_engine, engine, text, True)
+            res = await loop.run_in_executor(
+                _cheap_executor, _run_engine, engine, text, True
+            )
         except Exception as e:
             log.warning(f"Fast instant engine {key} failed: {e}")
             res = EngineResult(
@@ -892,7 +892,11 @@ async def _quick_analyze_text_inner(text: str) -> dict:
 
     loop = asyncio.get_event_loop()
 
-    if FAST_ONNX_ENABLED and count_words(text) <= SHORT_LANE_WORDS and is_fast_onnx_available():
+    if (
+        FAST_ONNX_ENABLED
+        and count_words(text) <= SHORT_LANE_WORDS
+        and is_fast_onnx_available()
+    ):
         try:
             fast_res = await asyncio.wait_for(
                 loop.run_in_executor(
@@ -909,9 +913,7 @@ async def _quick_analyze_text_inner(text: str) -> dict:
             overall_score = round(max(0.0, min(100.0, fast_res.score * 100.0)), 1)
             verdict = quick_verdict(overall_score)
             confidence = (
-                "high"
-                if overall_score <= 25 or overall_score >= 75
-                else "medium"
+                "high" if overall_score <= 25 or overall_score >= 75 else "medium"
             )
             elapsed_ms = (time.perf_counter() - start_time) * 1000
             return {

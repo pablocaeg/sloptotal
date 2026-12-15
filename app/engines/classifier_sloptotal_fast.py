@@ -31,18 +31,49 @@ log = logging.getLogger("sloptotal.fast_onnx")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]")
 _HOMOGLYPHS = str.maketrans(
     {
-        "\u0410": "A", "\u0412": "B", "\u0421": "C", "\u0415": "E",
-        "\u041d": "H", "\u0406": "I", "\u0408": "J", "\u041a": "K",
-        "\u041c": "M", "\u041e": "O", "\u0420": "P", "\u0405": "S",
-        "\u0422": "T", "\u0425": "X", "\u0423": "Y",
-        "\u0430": "a", "\u0441": "c", "\u0435": "e", "\u0456": "i",
-        "\u0458": "j", "\u043e": "o", "\u0440": "p", "\u0455": "s",
-        "\u0445": "x", "\u0443": "y",
-        "\u0391": "A", "\u0392": "B", "\u0395": "E", "\u0396": "Z",
-        "\u0397": "H", "\u0399": "I", "\u039a": "K", "\u039c": "M",
-        "\u039d": "N", "\u039f": "O", "\u03a1": "P", "\u03a4": "T",
-        "\u03a5": "Y", "\u03a7": "X", "\u03bf": "o", "\u03b1": "a",
-        "\u03c1": "p", "\u03c7": "x",
+        "\u0410": "A",
+        "\u0412": "B",
+        "\u0421": "C",
+        "\u0415": "E",
+        "\u041d": "H",
+        "\u0406": "I",
+        "\u0408": "J",
+        "\u041a": "K",
+        "\u041c": "M",
+        "\u041e": "O",
+        "\u0420": "P",
+        "\u0405": "S",
+        "\u0422": "T",
+        "\u0425": "X",
+        "\u0423": "Y",
+        "\u0430": "a",
+        "\u0441": "c",
+        "\u0435": "e",
+        "\u0456": "i",
+        "\u0458": "j",
+        "\u043e": "o",
+        "\u0440": "p",
+        "\u0455": "s",
+        "\u0445": "x",
+        "\u0443": "y",
+        "\u0391": "A",
+        "\u0392": "B",
+        "\u0395": "E",
+        "\u0396": "Z",
+        "\u0397": "H",
+        "\u0399": "I",
+        "\u039a": "K",
+        "\u039c": "M",
+        "\u039d": "N",
+        "\u039f": "O",
+        "\u03a1": "P",
+        "\u03a4": "T",
+        "\u03a5": "Y",
+        "\u03a7": "X",
+        "\u03bf": "o",
+        "\u03b1": "a",
+        "\u03c1": "p",
+        "\u03c7": "x",
     }
 )
 
@@ -81,7 +112,13 @@ def mark_fast_onnx_failed(reason: str) -> None:
 
 def reset_fast_onnx_state() -> None:
     """Reset cached session and failure cooldown (for tests)."""
-    global _session, _tokenizer, _band_knots, _max_tokens, _load_failed_until, _load_last_error
+    global \
+        _session, \
+        _tokenizer, \
+        _band_knots, \
+        _max_tokens, \
+        _load_failed_until, \
+        _load_last_error
     with _model_load_lock:
         _session = None
         _tokenizer = None
@@ -130,7 +167,13 @@ def _load_model():
     Never downloads from Hugging Face Hub during requests. Uses its own load lock
     (never app.model_pool.LOAD_LOCK) and caches failures for _LOAD_RETRY_SECS.
     """
-    global _session, _tokenizer, _band_knots, _max_tokens, _load_failed_until, _load_last_error
+    global \
+        _session, \
+        _tokenizer, \
+        _band_knots, \
+        _max_tokens, \
+        _load_failed_until, \
+        _load_last_error
     if _session is not None:
         return _session
 
@@ -168,7 +211,9 @@ def _load_model():
             with open(paths["calibration.json"], encoding="utf-8") as f:
                 cal = json.load(f)
             band_knots = cal["band_knots"]
-            max_tokens = min(int(cal.get("max_tokens", FAST_MAX_TOKENS)), FAST_MAX_TOKENS)
+            max_tokens = min(
+                int(cal.get("max_tokens", FAST_MAX_TOKENS)), FAST_MAX_TOKENS
+            )
 
             tok = Tokenizer.from_file(str(paths["tokenizer.json"]))
             tok.no_truncation()
@@ -206,7 +251,9 @@ def _score_ids(ids: list[int], mask: list[int]) -> float:
         "attention_mask": np.array([mask], dtype=np.int64),
     }
     wanted = {i.name for i in _session.get_inputs()}
-    return float(_session.run(None, {k: v for k, v in feed.items() if k in wanted})[0][0])
+    return float(
+        _session.run(None, {k: v for k, v in feed.items() if k in wanted})[0][0]
+    )
 
 
 class ClassifierSlopTotalFastEngine(BaseEngine):
