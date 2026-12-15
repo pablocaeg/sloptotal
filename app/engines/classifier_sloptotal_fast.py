@@ -23,6 +23,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from app import cpu_reservation
 from app.engines.base import BaseEngine, FairLock
 from app.schemas import EngineResult, score_to_engine_verdict
 
@@ -220,7 +221,13 @@ def _load_model():
 
             options = ort.SessionOptions()
             options.enable_cpu_mem_arena = False
-            options.intra_op_num_threads = max(1, torch.get_num_threads())
+            # With a CPU reservation the session is created on a fast thread
+            # (app/cpu_reservation.py), so its intra-op threads inherit the
+            # fast CPUs; use all of them.
+            fast_cpus = cpu_reservation.fast_cpus()
+            options.intra_op_num_threads = (
+                len(fast_cpus) if fast_cpus else max(1, torch.get_num_threads())
+            )
             options.inter_op_num_threads = 1
             session = ort.InferenceSession(
                 str(onnx_path),

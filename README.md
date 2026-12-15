@@ -420,6 +420,7 @@ export SLOPTOTAL_POOL_TMR=2
 | `SLOPTOTAL_CACHE_ENABLED` | `true` | Enable result caching (`true`, `1` or `yes`, case-insensitive) |
 | `SLOPTOTAL_DEVICE` | auto-detected | Override inference device with `cpu` or `cuda`; otherwise CUDA is used when available |
 | `SLOPTOTAL_RESERVED_CORES` | `2` | CPU cores reserved when calculating usable analyzer cores |
+| `SLOPTOTAL_FAST_RESERVED_CPUS` | `0` (off) | CPUs kept for fast mode (`SLOPTOTAL_WEB_FAST_ONNX`) so heavy analyses can never starve it: the last N CPUs the process may use (its cpuset) run only the fast ONNX model and its 6 checks, everything else runs on the rest at nice +5. Linux only; ignored when fewer than N+1 CPUs are available. Pair it with `docker run --cpuset-cpus` rather than `--cpus`, since a CPU quota is shared by all threads |
 | `SLOPTOTAL_SHORT_LANE_WORDS` | `350` | Word-count threshold for the short-text lane |
 | `SLOPTOTAL_SHORT_WORKERS` | `4` | Short-text worker count |
 | `SLOPTOTAL_MAX_CONCURRENT_SHORT` | `2` | Concurrent short-text scan limit enforced by the queue manager |
