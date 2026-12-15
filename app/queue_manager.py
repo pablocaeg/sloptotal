@@ -46,7 +46,7 @@ class _QueueItem:
         "cancelled",
         "started",
         "counted_in_queue",
-        "subscribers",
+        "cancel_tokens",
     )
 
     def __init__(
@@ -57,6 +57,7 @@ class _QueueItem:
         priority: int,
         payload: Any,
         execute_fn: ExecuteFn,
+        cancel_token: str,
     ):
         self.ticket_id = ticket_id
         self.endpoint = endpoint
@@ -69,7 +70,7 @@ class _QueueItem:
         self.cancelled = False
         self.started = False
         self.counted_in_queue = True
-        self.subscribers = 1
+        self.cancel_tokens: set[str] = {cancel_token}
 
     def __lt__(self, other: _QueueItem) -> bool:
         return self.priority < other.priority
@@ -194,11 +195,13 @@ class QueueManager:
             existing_ticket = self._dedup[text_hash]
             if existing_ticket in self._tickets:
                 item = self._tickets[existing_ticket]
-                item.subscribers += 1
+                sub_token = uuid.uuid4().hex[:16]
+                item.cancel_tokens.add(sub_token)
                 position = self._position_of(endpoint, existing_ticket)
                 return {
                     "status": "queued",
                     "ticket_id": existing_ticket,
+                    "cancel_token": sub_token,
                     "position": position,
                     "estimated_wait_ms": cap.estimated_wait_ms(
                         position, time.monotonic()
@@ -231,6 +234,7 @@ class QueueManager:
         # --- Enqueue if room ---
         if cap.has_queue_room():
             ticket_id = uuid.uuid4().hex[:16]
+            cancel_token = uuid.uuid4().hex[:16]
             item = _QueueItem(
                 ticket_id=ticket_id,
                 endpoint=endpoint,
@@ -238,6 +242,7 @@ class QueueManager:
                 priority=int(time.monotonic() * 1000),  # FIFO via timestamp
                 payload=payload,
                 execute_fn=execute_fn,
+                cancel_token=cancel_token,
             )
             self._tickets[ticket_id] = item
             if text_hash:
@@ -249,6 +254,7 @@ class QueueManager:
             return {
                 "status": "queued",
                 "ticket_id": ticket_id,
+                "cancel_token": cancel_token,
                 "position": position,
                 "ahead": position - 1,
                 "active": cap.active,
@@ -318,27 +324,33 @@ class QueueManager:
     def cancel(
         self,
         ticket_id: str | None,
+        *,
+        expected_text_hash: str,
+        cancel_token: str | None,
         endpoints: tuple[str, ...] | None = None,
-        expected_text_hash: str | None = None,
     ) -> bool:
         """Cancel a queued ticket before it starts running.
 
-        If multiple callers share the ticket via deduplication, only unsubscribes
-        the jumping caller (returns False) and keeps the ticket alive for the
-        remaining waiters. Refuses to cancel tickets that have already started
-        executing or whose text_hash does not match `expected_text_hash`.
+        Requires BOTH a non-empty `expected_text_hash` matching the ticket AND
+        a single-use per-subscriber `cancel_token` issued in the 202 response.
+        Consumes `cancel_token` at most once (a duplicate retry from the same
+        tab/caller is a no-op and never affects other subscribers sharing the
+        ticket). Only cancels the underlying queued item when no subscribers
+        remain. Refuses to cancel tickets that have already started executing.
         """
-        if not ticket_id:
+        if not ticket_id or not expected_text_hash or not cancel_token:
             return False
         item = self._tickets.get(ticket_id)
         if item is None or item.cancelled or item.started:
             return False
         if endpoints is not None and item.endpoint not in endpoints:
             return False
-        if expected_text_hash is not None and item.text_hash != expected_text_hash:
+        if item.text_hash != expected_text_hash:
             return False
-        if item.subscribers > 1:
-            item.subscribers -= 1
+        if cancel_token not in item.cancel_tokens:
+            return False
+        item.cancel_tokens.discard(cancel_token)
+        if item.cancel_tokens:
             return False
         self._tickets.pop(ticket_id, None)
         item.cancelled = True
