@@ -37,32 +37,39 @@ class _QueueItem:
     __slots__ = (
         "ticket_id",
         "endpoint",
+        "text_hash",
         "priority",
         "payload",
         "execute_fn",
         "future",
         "enqueued_at",
         "cancelled",
+        "started",
         "counted_in_queue",
+        "subscribers",
     )
 
     def __init__(
         self,
         ticket_id: str,
         endpoint: str,
+        text_hash: str,
         priority: int,
         payload: Any,
         execute_fn: ExecuteFn,
     ):
         self.ticket_id = ticket_id
         self.endpoint = endpoint
+        self.text_hash = text_hash
         self.priority = priority
         self.payload = payload
         self.execute_fn = execute_fn
         self.future: asyncio.Future = asyncio.get_running_loop().create_future()
         self.enqueued_at = time.monotonic()
         self.cancelled = False
+        self.started = False
         self.counted_in_queue = True
+        self.subscribers = 1
 
     def __lt__(self, other: _QueueItem) -> bool:
         return self.priority < other.priority
@@ -187,6 +194,7 @@ class QueueManager:
             existing_ticket = self._dedup[text_hash]
             if existing_ticket in self._tickets:
                 item = self._tickets[existing_ticket]
+                item.subscribers += 1
                 position = self._position_of(endpoint, existing_ticket)
                 return {
                     "status": "queued",
@@ -226,6 +234,7 @@ class QueueManager:
             item = _QueueItem(
                 ticket_id=ticket_id,
                 endpoint=endpoint,
+                text_hash=text_hash,
                 priority=int(time.monotonic() * 1000),  # FIFO via timestamp
                 payload=payload,
                 execute_fn=execute_fn,
@@ -288,21 +297,48 @@ class QueueManager:
 
         return None
 
-    def cancel(
-        self, ticket_id: str | None, endpoints: tuple[str, ...] | None = None
+    def is_waiting_for(
+        self,
+        ticket_id: str | None,
+        endpoints: tuple[str, ...] | None = None,
+        expected_text_hash: str | None = None,
     ) -> bool:
-        """Cancel a queued ticket before it starts running.
-
-        Frees its queue slot immediately so waiting callers move up and new
-        callers can enter. Safe no-op if the ticket already started, finished,
-        does not exist, or belongs to another lane when `endpoints` is given.
-        """
+        """True if `ticket_id` is still queued (or running) for the matching text."""
         if not ticket_id:
             return False
         item = self._tickets.get(ticket_id)
         if item is None or item.cancelled:
             return False
         if endpoints is not None and item.endpoint not in endpoints:
+            return False
+        if expected_text_hash is not None and item.text_hash != expected_text_hash:
+            return False
+        return True
+
+    def cancel(
+        self,
+        ticket_id: str | None,
+        endpoints: tuple[str, ...] | None = None,
+        expected_text_hash: str | None = None,
+    ) -> bool:
+        """Cancel a queued ticket before it starts running.
+
+        If multiple callers share the ticket via deduplication, only unsubscribes
+        the jumping caller (returns False) and keeps the ticket alive for the
+        remaining waiters. Refuses to cancel tickets that have already started
+        executing or whose text_hash does not match `expected_text_hash`.
+        """
+        if not ticket_id:
+            return False
+        item = self._tickets.get(ticket_id)
+        if item is None or item.cancelled or item.started:
+            return False
+        if endpoints is not None and item.endpoint not in endpoints:
+            return False
+        if expected_text_hash is not None and item.text_hash != expected_text_hash:
+            return False
+        if item.subscribers > 1:
+            item.subscribers -= 1
             return False
         self._tickets.pop(ticket_id, None)
         item.cancelled = True
@@ -411,6 +447,7 @@ class QueueManager:
             if item.cancelled:
                 slots.release()
                 continue
+            item.started = True
             cap.active += 1
             start = time.monotonic()
 

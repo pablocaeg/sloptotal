@@ -593,3 +593,254 @@ def test_failed_fast_jump_preserves_original_full_ticket(monkeypatch):
             await qm.stop()
 
     asyncio.run(_run())
+
+
+def test_shared_dedup_ticket_keeps_other_subscriber_alive_and_requires_matching_text(
+    monkeypatch,
+):
+    """BLOQUEA 1: When two users submit identical text (e.g. 'Try a sample') and
+    share one queued ticket, one jumping to fast only unsubscribes itself and
+    leaves the ticket alive for the second waiter. A wrong text cannot cancel it."""
+    import json
+
+    import app.analyzer as analyzer
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(
+            max_snippet=1,
+            max_quick=1,
+            max_full=1,
+            max_short=1,
+            max_fast=2,
+            fast_queue=4,
+        )
+        await qm.start()
+        full_gate = asyncio.Event()
+        executed_full: list[str] = []
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+
+            async def _fake_start(text, **k):
+                executed_full.append(text[:16])
+                return f"fullrep-{len(executed_full)}", False
+
+            async def _fake_wait(_rid: str):
+                await full_gate.wait()
+
+            monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
+            monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
+            monkeypatch.setattr(
+                web_routes,
+                "run_fast_onnx_report",
+                AsyncMock(return_value=("fastshared1", False)),
+            )
+
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+            blocker = "BLOCKER " + " ".join(
+                ["sample"] * (analyzer.SHORT_LANE_WORDS + 30)
+            )
+            shared_text = "SHARED " + " ".join(
+                ["sample"] * (analyzer.SHORT_LANE_WORDS + 30)
+            )
+            other_text = "OTHER " + " ".join(
+                ["different"] * (analyzer.SHORT_LANE_WORDS + 30)
+            )
+
+            # Fill the single 'full' slot
+            await api_web_analyze(req, WebAnalyzeRequest(text=blocker, fast=False))
+
+            # Two users submit the exact same text and share one ticket
+            q1 = await api_web_analyze(
+                req, WebAnalyzeRequest(text=shared_text, fast=False)
+            )
+            q2 = await api_web_analyze(
+                req, WebAnalyzeRequest(text=shared_text, fast=False)
+            )
+            assert q1.status_code == 202 and q2.status_code == 202
+            shared_tid = json.loads(q1.body)["ticket_id"]
+            assert json.loads(q2.body)["ticket_id"] == shared_tid
+            assert qm._tickets[shared_tid].subscribers == 2
+
+            # A different text passing shared_tid cannot cancel or decrement it
+            wrong_jump = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(
+                    text=other_text, fast=True, cancel_ticket_id=shared_tid
+                ),
+            )
+            assert wrong_jump == {"status": "started", "report_id": "fastshared1"}
+            assert qm._tickets[shared_tid].subscribers == 2
+
+            # User 1 jumps with matching text: unsubscribes (2 -> 1), ticket stays alive!
+            jump1 = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(
+                    text=shared_text, fast=True, cancel_ticket_id=shared_tid
+                ),
+            )
+            assert jump1 == {"status": "started", "report_id": "fastshared1"}
+            assert qm.get_ticket_status(shared_tid)["status"] == "queued"
+            assert qm._tickets[shared_tid].subscribers == 1
+            assert qm.queue_status()["full"]["queued"] == 1
+
+            # Release blocker: User 2's shared ticket still runs and completes!
+            full_gate.set()
+            await asyncio.sleep(0.1)
+            assert any(t.startswith("SHARED") for t in executed_full)
+            done = qm.get_ticket_status(shared_tid)
+            assert done is not None and done["status"] == "completed"
+        finally:
+            full_gate.set()
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def test_cancel_refuses_in_progress_ticket_and_keeps_it_pollable():
+    """BLOQUEA 2: Once a worker starts executing a queued ticket, cancel() must
+    return False and leave the ticket pollable ('processing' -> 'completed')."""
+
+    async def _run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        first_gate = asyncio.Event()
+        second_started = asyncio.Event()
+        second_gate = asyncio.Event()
+        try:
+
+            async def _first_exec(_payload):
+                return {"report_id": "r1", "_hold": first_gate.wait()}
+
+            async def _second_exec(_payload):
+                second_started.set()
+                await second_gate.wait()
+                return {"report_id": "r2"}
+
+            r1 = await qm.submit("full", {}, "h1", _first_exec)
+            assert r1["status"] == "completed"
+
+            q2 = await qm.submit("full", {}, "h2", _second_exec)
+            assert q2["status"] == "queued"
+            t2 = q2["ticket_id"]
+
+            # Release first so worker starts executing t2
+            first_gate.set()
+            await asyncio.wait_for(second_started.wait(), timeout=2.0)
+
+            # t2 is now executing: cancel must return False and NOT drop it (no 404)
+            assert qm.cancel(t2, endpoints=("full",), expected_text_hash="h2") is False
+            st = qm.get_ticket_status(t2)
+            assert st == {"status": "processing"}
+
+            # Finish t2 and confirm it reaches completed
+            second_gate.set()
+            await asyncio.sleep(0.05)
+            done = qm.get_ticket_status(t2)
+            assert done == {"status": "completed", "result": {"report_id": "r2"}}
+        finally:
+            first_gate.set()
+            second_gate.set()
+            await qm.stop()
+
+    asyncio.run(_run())
+
+
+def test_queued_fast_jump_cancels_only_on_success_and_keeps_spot_on_failure(
+    monkeypatch,
+):
+    """DETALLE (a): When a jump to fast is queued (202), the old full ticket is
+    NOT cancelled until fast finishes successfully; if fast fails, the caller keeps
+    its original full ticket via redirect_ticket_id."""
+    import json
+
+    import app.analyzer as analyzer
+    import app.routes.web as web_routes
+
+    async def _run():
+        qm = QueueManager(
+            max_snippet=1,
+            max_quick=1,
+            max_full=1,
+            max_short=1,
+            max_fast=1,
+            fast_queue=4,
+        )
+        await qm.start()
+        full_gate = asyncio.Event()
+        fast_gate = asyncio.Event()
+        try:
+            monkeypatch.setattr(web_routes, "FAST_ONNX_ENABLED", True)
+            monkeypatch.setattr(web_routes, "is_fast_onnx_available", lambda: True)
+
+            async def _fake_start(*a, **k):
+                return "fullrep", False
+
+            async def _fake_wait(_rid: str):
+                await full_gate.wait()
+
+            call_count = 0
+
+            async def _fast_fn(text, source_type="text", source=""):
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    await fast_gate.wait()
+                    return ("fast_holder", False)
+                # Second call (the queued jump) fails!
+                return None
+
+            monkeypatch.setattr(web_routes, "start_analysis", _fake_start)
+            monkeypatch.setattr(web_routes, "wait_until_done", _fake_wait)
+            monkeypatch.setattr(web_routes, "run_fast_onnx_report", _fast_fn)
+
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+            long_a = "A " + " ".join(["essay"] * (analyzer.SHORT_LANE_WORDS + 20))
+            long_b = "B " + " ".join(["essay"] * (analyzer.SHORT_LANE_WORDS + 20))
+
+            # Occupy full and queue long_b
+            await api_web_analyze(req, WebAnalyzeRequest(text=long_a, fast=False))
+            qb = await api_web_analyze(req, WebAnalyzeRequest(text=long_b, fast=False))
+            tb = json.loads(qb.body)["ticket_id"]
+
+            # Occupy the single fast slot so the jump gets queued (202)
+            holder = asyncio.create_task(
+                api_web_analyze(
+                    req,
+                    WebAnalyzeRequest(
+                        text="Holding the single fast slot with over fifty characters.",
+                        fast=True,
+                    ),
+                )
+            )
+            await asyncio.sleep(0.05)
+
+            # Jump from tb -> queued (202) in fast; tb must NOT be cancelled yet!
+            jump = await api_web_analyze(
+                req,
+                WebAnalyzeRequest(text=long_b, fast=True, cancel_ticket_id=tb),
+            )
+            assert jump.status_code == 202
+            fast_tid = json.loads(jump.body)["ticket_id"]
+            assert qm.get_ticket_status(tb)["status"] == "queued"
+
+            # Release fast holder -> queued jump runs and fails (returns None)
+            fast_gate.set()
+            await holder
+            await asyncio.sleep(0.1)
+
+            # tb is STILL queued and fast_tid redirects back to tb!
+            assert qm.get_ticket_status(tb)["status"] == "queued"
+            ft = qm.get_ticket_status(fast_tid)
+            assert ft == {"status": "completed", "result": {"redirect_ticket_id": tb}}
+        finally:
+            full_gate.set()
+            fast_gate.set()
+            await qm.stop()
+
+    asyncio.run(_run())

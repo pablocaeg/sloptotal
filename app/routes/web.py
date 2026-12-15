@@ -118,7 +118,7 @@ def _report_notes(report) -> list[str]:
         details_lower = (fast_entry.details or "").lower() if fast_entry else ""
         if "trimmed" in details_lower:
             notes.append(
-                f"Fast mode evaluates up to {FAST_MAX_TOKENS} tokens so responses stay fast on CPU; text beyond that limit was not scanned. Run all 23 engines for full coverage."
+                f"Fast mode read only the first ~{FAST_MAX_TOKENS} tokens (about 380 words); run all 23 engines to cover the whole text."
             )
     return notes
 
@@ -242,19 +242,36 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
             else:
                 from app.cache import compute_text_hash
 
-                fast_hash = compute_text_hash(content) + ":fast_onnx"
+                base_hash = compute_text_hash(content)
+                fast_hash = base_hash + ":fast_onnx"
+                did_cancel_in_exec = False
 
                 async def _execute_fast(payload):
+                    nonlocal did_cancel_in_exec
                     out = await run_fast_onnx_report(
                         payload["text"],
                         source_type=payload["source_type"],
                         source=payload["source"],
                     )
                     if out is not None:
+                        if payload.get("cancel_ticket_id"):
+                            did_cancel_in_exec = True
+                            queue_manager.cancel(
+                                payload["cancel_ticket_id"],
+                                endpoints=("full", "short"),
+                                expected_text_hash=payload.get("expected_text_hash"),
+                            )
                         return {"report_id": out[0]}
-                    # Never run full/short analysis inside the fast lane: hand off
-                    # to queue_manager on full/short so concurrency limits stay intact
-                    # and the fast slot is released immediately.
+                    # Fast model failed: never run full/short inside the fast lane.
+                    # If the caller still holds a matching full/short ticket, keep
+                    # their original place instead of pushing them to the back.
+                    old_tid = payload.get("cancel_ticket_id")
+                    if old_tid and queue_manager.is_waiting_for(
+                        old_tid,
+                        endpoints=("full", "short"),
+                        expected_text_hash=payload.get("expected_text_hash"),
+                    ):
+                        return {"redirect_ticket_id": old_tid}
                     fb = await _submit_standard(
                         payload["text"],
                         payload["source_type"],
@@ -276,6 +293,8 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         "text": content,
                         "source_type": source_type,
                         "source": source,
+                        "cancel_ticket_id": req.cancel_ticket_id,
+                        "expected_text_hash": base_hash,
                     },
                     fast_hash,
                     _execute_fast,
@@ -283,9 +302,14 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 if fast_resp["status"] == "completed":
                     fres = fast_resp["result"]
                     if fres.get("report_id"):
-                        if req.cancel_ticket_id:
+                        # Only cancel here if _execute_fast did not run (e.g.
+                        # dedup hit on an already-completed fast result); never
+                        # decrement subscribers twice for the same jump.
+                        if req.cancel_ticket_id and not did_cancel_in_exec:
                             queue_manager.cancel(
-                                req.cancel_ticket_id, endpoints=("full", "short")
+                                req.cancel_ticket_id,
+                                endpoints=("full", "short"),
+                                expected_text_hash=base_hash,
                             )
                         return {
                             "status": "started",
@@ -318,10 +342,6 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                             status_code=429,
                         )
                 elif fast_resp["status"] == "queued":
-                    if req.cancel_ticket_id:
-                        queue_manager.cancel(
-                            req.cancel_ticket_id, endpoints=("full", "short")
-                        )
                     return JSONResponse(fast_resp, status_code=202)
                 elif fast_resp["status"] == "rejected":
                     return JSONResponse(
