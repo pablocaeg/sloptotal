@@ -9,6 +9,11 @@ FROM python:3.14-slim
 
 WORKDIR /app
 
+# libfribidi lets Pillow's text layout (raqm) shape Arabic and Devanagari on
+# report preview cards (app/og); Pillow's wheels load it at runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends libfribidi0 && \
+    rm -rf /var/lib/apt/lists/*
+
 COPY --from=builder /install /usr/local
 COPY . .
 

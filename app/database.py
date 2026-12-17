@@ -446,6 +446,33 @@ async def get_report(report_id: str) -> AnalysisReport | None:
         )
 
 
+async def get_report_summary(report_id: str) -> dict | None:
+    """Score, size and engine counts of a finished report, for link previews.
+
+    None while the report is still running or when it does not exist. The
+    excerpt is returned only so the caller can tell the language; previews
+    never show it.
+    """
+    if not report_id or len(report_id) > 12:
+        return None
+    async with get_db() as db:
+        cursor = await db.execute(
+            "SELECT id, text_excerpt, word_count, overall_score, engines_flagged,"
+            " engines_total FROM reports WHERE id = ? AND completed_at IS NOT NULL",
+            (report_id,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        cursor = await db.execute(
+            "SELECT 1 FROM engine_results WHERE report_id = ?"
+            " AND engine_key = 'classifier_sloptotal_fast' LIMIT 1",
+            (report_id,),
+        )
+        fast = await cursor.fetchone() is not None
+        return {**dict(row), "single_model": fast}
+
+
 async def get_report_by_hash(text_hash: str, calibration: str) -> AnalysisReport | None:
     """Cache lookup: find a completed report by text hash, scored under `calibration`."""
     if not text_hash or len(text_hash) != 64:

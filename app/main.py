@@ -48,6 +48,7 @@ from app.direct_quota import DirectQuotaMiddleware
 from app.engine_status import get_health_summary, mark_failed, mark_loaded
 from app.queue_manager import QueueManager
 from app.routes.api import router as api_router
+from app.routes.og import router as og_router
 from app.routes.queue import router as queue_router
 from app.routes.web import router as web_router
 
@@ -120,6 +121,7 @@ app.state.queue_manager = None  # set in lifespan
 # Include routers
 app.include_router(web_router)
 app.include_router(api_router)
+app.include_router(og_router)
 app.include_router(queue_router)
 
 
