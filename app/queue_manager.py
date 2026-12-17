@@ -86,23 +86,23 @@ class QueueManager:
         max_full: int,
         max_short: int = 2,
         max_fast: int = 2,
-        fast_queue: int = 64,
+        fast_queue: int | None = None,
     ):
         self._capacities: dict[str, EndpointCapacity] = {
-            "snippet": EndpointCapacity(max_concurrent=max_snippet, max_queue=50),
-            "quick": EndpointCapacity(max_concurrent=max_quick, max_queue=50),
-            # Fast-mode web scans (the ONNX model): their own bounded queue, so
-            # a burst waits here (202 + ticket, or 429 when full) instead of
-            # timing out inside the model call.
+            "snippet": EndpointCapacity(max_concurrent=max_snippet),
+            "quick": EndpointCapacity(max_concurrent=max_quick),
+            # Fast-mode web scans (the ONNX model): their own queue, so a burst
+            # waits here (202 + ticket) instead of timing out inside the model
+            # call. Unbounded unless SLOPTOTAL_FAST_QUEUE sets a cap.
             "fast": EndpointCapacity(
                 max_concurrent=max_fast, max_queue=fast_queue, default_latency_ms=1_000
             ),
             # Typical whole-scan times on production, until real ones come in.
             "full": EndpointCapacity(
-                max_concurrent=max_full, max_queue=20, default_latency_ms=30_000
+                max_concurrent=max_full, default_latency_ms=30_000
             ),
             "short": EndpointCapacity(
-                max_concurrent=max_short, max_queue=20, default_latency_ms=10_000
+                max_concurrent=max_short, default_latency_ms=10_000
             ),
         }
 
