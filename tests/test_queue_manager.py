@@ -130,3 +130,19 @@ async def test_a_short_text_starts_while_long_ones_hold_every_full_slot():
 
     assert short == {"status": "completed", "result": {"report_id": "r-short"}}
     await manager.stop()
+
+
+async def test_no_scan_is_ever_turned_away_however_long_the_line():
+    manager = await started_manager()
+    hold = asyncio.Event()
+    await manager.submit("full", {}, "first", analysis(hold, "r0"))
+    for lane in ("full", "short", "snippet", "quick"):
+        for i in range(200):
+            resp = await manager.submit(
+                lane, {}, f"{lane}{i}", analysis(hold, f"{lane}{i}")
+            )
+            assert resp["status"] in ("queued", "completed"), resp
+    status = manager.queue_status()
+    assert status["full"]["accepting"] is True
+    hold.set()
+    await manager.stop()

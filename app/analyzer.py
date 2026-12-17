@@ -280,8 +280,9 @@ _fast_executor: ThreadPoolExecutor | None = (
 _fast_model_executor = _fast_executor or _snippet_executor
 _fast_instant_executor = _fast_executor or _cheap_executor
 # Fast-mode web scans run in their own queue lane: as many at once as the fast
-# executor has threads, and at most FAST_QUEUE waiting (then 429).
-FAST_QUEUE = int(os.getenv("SLOPTOTAL_FAST_QUEUE", "64"))
+# executor has threads. SLOPTOTAL_FAST_QUEUE caps how many may wait (then 429);
+# unset or 0 = no cap: every fast scan waits its turn.
+FAST_QUEUE = int(os.getenv("SLOPTOTAL_FAST_QUEUE", "0")) or None
 
 # --- HTTP-level concurrency guards (Phase 4) ---
 _max_full = int(os.getenv("SLOPTOTAL_MAX_CONCURRENT_FULL", "2"))
