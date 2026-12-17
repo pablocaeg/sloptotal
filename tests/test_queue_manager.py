@@ -138,7 +138,9 @@ async def test_no_scan_is_ever_turned_away_however_long_the_line():
     await manager.submit("full", {}, "first", analysis(hold, "r0"))
     for lane in ("full", "short", "snippet", "quick"):
         for i in range(200):
-            resp = await manager.submit(lane, {}, f"{lane}{i}", analysis(hold, f"{lane}{i}"))
+            resp = await manager.submit(
+                lane, {}, f"{lane}{i}", analysis(hold, f"{lane}{i}")
+            )
             assert resp["status"] in ("queued", "completed"), resp
     status = manager.queue_status()
     assert status["full"]["accepting"] is True
