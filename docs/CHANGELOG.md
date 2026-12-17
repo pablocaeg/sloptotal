@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+- **Report links preview their result.** `GET /api/report/{id}/og.png` draws a
+  finished report as a 1200x630 card (dial, score, verdict, words, language,
+  engines that flagged it; never the text) and `GET /api/report/{id}/preview`
+  returns its Open Graph and Twitter tags. sloptotal.com sends link-preview
+  crawlers (WhatsApp, X, Telegram, Slack, Discord, LinkedIn, iMessage...) to
+  the preview, so a pasted report link shows that report instead of the site
+  card. Copy comes from the site's 21 locales; fonts are bundled (OFL).
+
 ## [1.4.0] - 2026-12-08
 
 ### Added

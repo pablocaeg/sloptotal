@@ -14,6 +14,9 @@ httpx==0.28.1
 trafilatura==2.3.1
 beautifulsoup4==4.15.0
 
+# Link preview cards of reports (app/og)
+pillow>=11.0,<14
+
 # Models. Ranges rather than pins: engine scores are verified identical across
 # transformers 4.46 -> 5.x (see tests/eval/FINDINGS.md), and CPU-only torch
 # wheels are served from the PyTorch index below. For an NVIDIA GPU, swap in a
