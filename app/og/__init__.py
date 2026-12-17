@@ -77,8 +77,9 @@ def band_index(score: float) -> int:
 
 
 def locale_for(lang: str | None) -> str:
-    lang = (lang or "en").strip().lower()
-    return lang if lang in COPY else "en"
+    """The site locale for ?lang=, always one of COPY's own keys (never the input)."""
+    wanted = (lang or "en").strip().lower()
+    return next((code for code in COPY if code == wanted), "en")
 
 
 def _plural(count: int, label: str, locale: str) -> str:
@@ -383,7 +384,7 @@ def preview_html(preview: Preview, locale: str) -> str:
     title, desc = e(title_for(preview, locale)), e(description_for(preview, locale))
     url, image = e(preview.report_url(locale)), e(preview.image_url(locale))
     alt = e(f"{preview.score:.1f}/100: {c['verdicts'][preview.band]}")
-    hreflang = (
+    hreflang = e(
         "zh-Hant" if locale == "zh-hant" else ("pt-BR" if locale == "pt-br" else locale)
     )
     return f"""<!DOCTYPE html>
