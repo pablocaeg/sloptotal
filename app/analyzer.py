@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import time
 import uuid
 from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
@@ -372,8 +373,10 @@ def warm_fast_onnx() -> None:
 
 
 def _run_engine(engine, text: str, fast: bool = False) -> EngineResult:
+    started = time.perf_counter()
     with fast_windows(fast):
         result = engine.analyze(text)
+    result.elapsed_ms = round((time.perf_counter() - started) * 1000, 1)
     engine_key = next((key for key, candidate in _engines if candidate is engine), None)
     if engine_key is None:
         return result
@@ -496,6 +499,7 @@ async def run_fast_onnx_report(
                 verdict=r.verdict.value,
                 details=r.details,
                 description=r.description,
+                elapsed_ms=r.elapsed_ms,
             )
         update_report_score_sync(
             report_id=report_id,
@@ -651,6 +655,7 @@ def _on_engine_done(future, key: str, queue: asyncio.Queue, report_id: str):
             verdict=result.verdict.value,
             details=result.details,
             description=result.description,
+            elapsed_ms=result.elapsed_ms,
         )
     except Exception as e:
         log.error(f"Failed to insert engine result: {e}")
@@ -891,6 +896,7 @@ async def _analyze_text_inner(
                 verdict=result.verdict.value,
                 details=result.details,
                 description=result.description,
+                elapsed_ms=result.elapsed_ms,
             )
         except Exception as e:
             log.error(f"Failed to insert engine result: {e}")
