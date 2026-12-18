@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
-MANIFEST = Path(__file__).resolve().parent.parent / "examples" / "rust_client" / "Cargo.toml"
+MANIFEST = (
+    Path(__file__).resolve().parent.parent / "examples" / "rust_client" / "Cargo.toml"
+)
 CARGO = shutil.which("cargo")
 TEXT = "This is a sample paragraph that is long enough to be analysed by SlopTotal."
 REPORT = {
@@ -99,7 +101,16 @@ def test_rust_client_reads_from_stdin():
     try:
         base = f"http://127.0.0.1:{server.server_port}"
         result = subprocess.run(
-            [CARGO, "run", "--quiet", "--manifest-path", str(MANIFEST), "--", "--base", base],
+            [
+                CARGO,
+                "run",
+                "--quiet",
+                "--manifest-path",
+                str(MANIFEST),
+                "--",
+                "--base",
+                base,
+            ],
             input=TEXT,
             capture_output=True,
             text=True,
