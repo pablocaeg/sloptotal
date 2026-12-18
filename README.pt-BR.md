@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: detector de texto gerado por IA, de código aberto, com 23 mecanismos que rodam no seu próprio computador" width="100%"></a>
+  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: detector de texto gerado por IA, de código aberto, com 24 mecanismos que rodam no seu próprio computador" width="100%"></a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 ## Recursos
 
-- **23 mecanismos de detecção, uma pontuação calibrada.** Classificadores DeBERTa e RoBERTa, Binoculars, Fast-DetectGPT, GLTR, testes de perplexidade e de *burstiness* (variação de ritmo) e busca por frases feitas. Os resultados aparecem conforme cada mecanismo termina.
+- **24 mecanismos de detecção, uma pontuação calibrada.** Classificadores DeBERTa e RoBERTa, Binoculars, Fast-DetectGPT, GLTR, testes de perplexidade e de *burstiness* (variação de ritmo) e busca por frases feitas. Os resultados aparecem conforme cada mecanismo termina.
 - **Texto, links e documentos.** Cole um texto, analise uma página da web (o texto principal é extraído automaticamente) ou envie um `.pdf`, `.docx`, `.txt` ou `.md`.
 - **Verificação de sites: foi feito por IA?** Encontra as marcas que Lovable, v0, Bolt, Base44, Replit, Same e Emergent deixam nos sites que publicam, e mostra a evidência de cada uma. [Como funciona](#verificação-de-sites-foi-feito-por-um-construtor-de-ia)
 - **Mapa de calor por parágrafo** pela API: mostra quais trechos do texto parecem de IA.
@@ -53,7 +53,7 @@ A maioria dos detectores publica um percentual de precisão sem dizer sobre o qu
 
 As faixas de pontuação são ancoradas em textos humanos. A partir de 45 pontos começam os 5 % de textos humanos mais «suspeitos», a partir de 55 os 2 % e a partir de 80 os 0,5 %. Ou seja, «Provavelmente IA» significa que menos de 2 em cada 100 textos humanos recebem essa pontuação.
 
-**O português é suportado.** A calibração multilíngue foi verificada separadamente para o português, que faz parte do grupo «supported» (AUC de pelo menos 0,90 e pelo menos 60 % dos textos de IA detectados no limite de 45), junto com o espanhol, o francês, o alemão, o italiano, o holandês, o polonês, o russo e o japonês. O árabe e o coreano ainda são experimentais; o hindi, o turco e o chinês ainda não são confiáveis, e o relatório avisa isso claramente.
+**O português é suportado.** A calibração multilíngue foi verificada separadamente para o português, que faz parte do grupo «supported» (AUC de pelo menos 0,90 e pelo menos 60 % dos textos de IA detectados no limite de 45), junto com o espanhol, o francês, o alemão, o italiano, o holandês, o polonês, o russo, o japonês e o chinês. O árabe e o coreano ainda são experimentais; o hindi e o turco ainda não são confiáveis, e o relatório avisa isso claramente.
 
 **O que não funciona.** Redações em inglês de falantes não nativos ainda são marcadas com mais frequência (15 % das redações do TOEFL recebem «Provavelmente IA», contra nenhuma de 88 redações de estudantes americanos). Abaixo de cerca de 80 palavras, a pontuação é um sinal fraco. Texto de IA passado por um «humanizador» é detectado mais ou menos metade das vezes. Esses mecanismos não analisam código-fonte. Todos os resultados por fonte, modelo e mecanismo estão nos [achados](tests/eval/slopbench/FINDINGS.md), incluindo o fato de que os classificadores que lideram o benchmark RAID caem para uma AUC de 0,75 nos modelos atuais.
 
@@ -118,15 +118,15 @@ curl -X POST http://localhost:8000/api/analyze \
   -d '{"text": "Texto que você quer analisar..."}'
 ```
 
-A resposta traz cada mecanismo com sua pontuação, seu veredito e uma explicação em linguagem simples, além de `overall_score` (0-100) e `overall_verdict`. Também há pontuação rápida, pontuação por parágrafo, análise em lote e extração de texto de documentos: a lista completa está na [seção de API do README em inglês](README.md#api). Em [`examples/`](examples/) há clientes em Python e Node.js.
+A resposta traz cada mecanismo com sua pontuação, seu veredito e uma explicação em linguagem simples, além de `overall_score` (0-100) e `overall_verdict`. Também há pontuação rápida, pontuação por parágrafo, análise em lote e extração de texto de documentos: a lista completa está na [seção de API do README em inglês](README.md#api). Em [`examples/`](examples/) há clientes em Python, Node.js, Go e Ruby.
 
 O serviço público do sloptotal.com foi pensado para a web e para a extensão. Se você precisa de muitas requisições, publique a sua própria instância: ela é aberta, gratuita e sem limites.
 
 ## Mecanismos de detecção
 
-23 mecanismos em três grupos:
+24 mecanismos em três grupos:
 
-- **Classificadores neurais (9):** Desklib DeBERTa, SuperAnnotate, E5-Small, TMR, BERT-tiny RAID, ReMoDetect, ChatGPT Detector, Fakespot, OpenAI Detector.
+- **Classificadores neurais (10):** Desklib DeBERTa, SuperAnnotate, E5-Small, TMR, BERT-tiny RAID, ReMoDetect, ChatGPT Detector, Fakespot, OpenAI Detector, Chinese Detector (só para chinês).
 - **Métodos estatísticos (7):** Log-Rank, GLTR, perplexidade, perplexidade cruzada, Fast-DetectGPT, Binoculars, DivEye.
 - **Heurísticas linguísticas (7):** análise estrutural, marcadores linguísticos (as palavras favoritas da IA, como «delve» ou «tapestry»), frases feitas, riqueza de vocabulário, uniformidade da legibilidade, *burstiness* e linguagem evasiva ou atenuada.
 
