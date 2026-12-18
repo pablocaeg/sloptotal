@@ -499,6 +499,7 @@ async def run_fast_onnx_report(
                 verdict=r.verdict.value,
                 details=r.details,
                 description=r.description,
+                elapsed_ms=r.elapsed_ms,
             )
         update_report_score_sync(
             report_id=report_id,
