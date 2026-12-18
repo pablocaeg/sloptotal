@@ -11,7 +11,8 @@ class EndpointCapacity:
     """Tracks active slots, queue depth, and rolling latency for one endpoint class."""
 
     max_concurrent: int
-    max_queue: int
+    # None = no limit: every request waits its turn, none is ever turned away.
+    max_queue: int | None = None
     active: int = 0
     queue_size: int = 0
     # The estimate before any job has finished (just after a restart)
@@ -25,7 +26,7 @@ class EndpointCapacity:
         return self.active < self.max_concurrent
 
     def has_queue_room(self) -> bool:
-        return self.queue_size < self.max_queue
+        return self.max_queue is None or self.queue_size < self.max_queue
 
     def record_latency(self, elapsed: float) -> None:
         self._latencies.append(elapsed)

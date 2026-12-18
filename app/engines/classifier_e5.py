@@ -5,12 +5,14 @@ import torch
 from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
 from app.autoconfig import get_device
+from app.config import MODEL_REVISIONS
 from app.engines.base import BaseEngine, window_starts
 from app.model_pool import LOAD_LOCK as _load_lock
 from app.model_pool import ModelPool
 from app.schemas import EngineResult, score_to_engine_verdict
 
 _MODEL_NAME = "MayZhou/e5-small-lora-ai-generated-detector"
+_REVISION = MODEL_REVISIONS[_MODEL_NAME]
 _model = None
 _tokenizer = None
 _lock = threading.Lock()
@@ -21,8 +23,10 @@ _pool_size = int(os.getenv("SLOPTOTAL_POOL_E5", "1"))
 def _load_one_replica():
     """Create a fresh, independent (model, tokenizer) pair."""
     device = get_device()
-    t = AutoTokenizer.from_pretrained(_MODEL_NAME)
-    m = AutoModelForSequenceClassification.from_pretrained(_MODEL_NAME)
+    t = AutoTokenizer.from_pretrained(_MODEL_NAME, revision=_REVISION)
+    m = AutoModelForSequenceClassification.from_pretrained(
+        _MODEL_NAME, revision=_REVISION
+    )
     m.eval().to(device)
     return m, t
 

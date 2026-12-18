@@ -140,6 +140,11 @@ class WebAnalyzeRequest(BaseModel):
     # Half as many windows per classifier on long texts: faster, a little less
     # accurate on texts that change partway through. Off unless asked for.
     fast: bool = False
+    # Optional queued ticket + per-subscriber cancel token to cancel once a fast
+    # jump succeeds (frees the heavy queue slot immediately while preserving the
+    # spot if fast fails or another caller shares the ticket).
+    cancel_ticket_id: str | None = None
+    cancel_token: str | None = None
 
     model_config = {
         "json_schema_extra": {

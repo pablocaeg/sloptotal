@@ -29,7 +29,7 @@ body:
     id: rationale
     attributes:
       label: Why This Engine?
-      description: What signal does it detect that the existing 23 engines miss?
+      description: What signal does it detect that the existing 24 engines miss?
     validations:
       required: true
   - type: textarea

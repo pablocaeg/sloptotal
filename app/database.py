@@ -16,9 +16,9 @@ from app.schemas import AnalysisReport, EngineResult, Verdict
 
 log = logging.getLogger("sloptotal.database")
 
-# Retention window for stored reports, in days. /privacy promises 30 days; set
-# SLOPTOTAL_RETENTION_DAYS=0 to disable purging (self-hosters who want history).
-REPORT_RETENTION_DAYS = int(os.getenv("SLOPTOTAL_RETENTION_DAYS", "30"))
+# Retention window for stored reports, in days. Default 0 keeps reports
+# indefinitely; set SLOPTOTAL_RETENTION_DAYS=N (e.g. 30) to auto-purge after N days.
+REPORT_RETENTION_DAYS = int(os.getenv("SLOPTOTAL_RETENTION_DAYS", "0"))
 
 # Thread-local storage for sync connections (used in ThreadPoolExecutor callbacks)
 _thread_local = threading.local()
@@ -169,12 +169,11 @@ async def init_database() -> None:
 
 
 async def purge_expired_reports(retention_days: int | None = None) -> int:
-    """Delete reports past the published retention window.
+    """Delete reports past the configured retention window, if enabled.
 
-    /privacy and the localised landing pages state that reports are
-    automatically deleted after 30 days. Nothing implemented that: the only
-    purge in the codebase removed reports whose engines had failed to load, so
-    reports were in fact retained forever and the published policy was untrue.
+    When SLOPTOTAL_RETENTION_DAYS is 0 (the default), purging is disabled and
+    stored reports are kept indefinitely. Set a positive number of days to
+    auto-delete older reports and scan_log rows while keeping report_feedback.
 
     `created_at` is written by SQLite's CURRENT_TIMESTAMP (UTC) and
     datetime('now', ...) is also UTC, so no timezone conversion is needed.
@@ -220,6 +219,8 @@ async def save_report_feedback(report_id: str, label: str) -> bool:
             "SELECT completed_at FROM reports WHERE id = ?", (report_id,)
         )
         row = await cursor.fetchone()
+        # Finish the read before the write (see get_db).
+        await cursor.close()
         if row is None or row["completed_at"] is None:
             raise FeedbackNotReady(report_id)
         engine_scores = json.dumps(
@@ -306,8 +307,25 @@ def cleanup_connections() -> None:
 
 @asynccontextmanager
 async def get_db():
-    """Async context manager for database connections."""
-    db = await aiosqlite.connect(DATABASE_PATH, timeout=DB_TIMEOUT)
+    """Async context manager for database connections.
+
+    The connection runs in autocommit mode: every write commits inside the
+    aiosqlite thread, in the same hop as the statement. With an implicit
+    transaction, the INSERT/UPDATE took the write lock in that thread and only
+    the next `await db.commit()` released it, which needs the event loop. The
+    engine callbacks write synchronously on the event loop thread
+    (insert_engine_result_sync, update_report_score_sync), so one of them
+    running between the two hops waited busy_timeout for a lock that only the
+    blocked loop could release: "database is locked", the loop frozen for 5 s
+    per write, and bursts that lasted minutes under load.
+
+    A write must not run while a SELECT cursor on the same connection is still
+    open (autocommit waits for the last statement to finish), so read with
+    fetchall() or close the cursor before writing.
+    """
+    db = await aiosqlite.connect(
+        DATABASE_PATH, timeout=DB_TIMEOUT, isolation_level=None
+    )
     db.row_factory = aiosqlite.Row
     try:
         await db.execute("PRAGMA foreign_keys=ON")
@@ -433,6 +451,33 @@ async def get_report(report_id: str) -> AnalysisReport | None:
             input_chars=row["input_chars"],
             created_at=created_at,
         )
+
+
+async def get_report_summary(report_id: str) -> dict | None:
+    """Score, size and engine counts of a finished report, for link previews.
+
+    None while the report is still running or when it does not exist. The
+    excerpt is returned only so the caller can tell the language; previews
+    never show it.
+    """
+    if not report_id or len(report_id) > 12:
+        return None
+    async with get_db() as db:
+        cursor = await db.execute(
+            "SELECT id, text_excerpt, word_count, overall_score, engines_flagged,"
+            " engines_total FROM reports WHERE id = ? AND completed_at IS NOT NULL",
+            (report_id,),
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        cursor = await db.execute(
+            "SELECT 1 FROM engine_results WHERE report_id = ?"
+            " AND engine_key = 'classifier_sloptotal_fast' LIMIT 1",
+            (report_id,),
+        )
+        fast = await cursor.fetchone() is not None
+        return {**dict(row), "single_model": fast}
 
 
 async def get_report_by_hash(text_hash: str, calibration: str) -> AnalysisReport | None:

@@ -8,11 +8,14 @@ pydantic==2.14.1
 psutil==7.2.2
 
 # Documents and URL scanning
-pypdf==6.21.4
+pypdf==7.2.0
 python-docx==1.2.0
 httpx==0.28.1
 trafilatura==2.3.1
 beautifulsoup4==4.15.0
+
+# Link preview cards of reports (app/og)
+pillow>=11.0,<14
 
 # Models. Ranges rather than pins: engine scores are verified identical across
 # transformers 4.46 -> 5.x (see tests/eval/FINDINGS.md), and CPU-only torch
@@ -20,5 +23,7 @@ beautifulsoup4==4.15.0
 # CUDA build of the same torch version afterwards (README, "NVIDIA GPU").
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.2
+# The Chinese engine (Mike0307/ai-text-detector-zh-en) publishes only ONNX weights.
+onnxruntime>=1.20
 transformers>=4.46,<6
 tokenizers>=0.21,<1

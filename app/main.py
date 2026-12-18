@@ -3,6 +3,13 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
+# Pin the main thread to the heavy CPUs first, so every thread started from
+# here on (torch, executors) inherits that mask and the fast model keeps its own
+# CPUs (SLOPTOTAL_FAST_RESERVED_CPUS, app/cpu_reservation.py).
+from app import cpu_reservation
+
+cpu_reservation.apply()
+
 # Auto-detect hardware and configure before any model loading.
 # Explicit env vars (e.g. for production) always override autoconfig.
 from app.autoconfig import format_banner, get_device, run_autoconfig
@@ -20,11 +27,14 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from app.analyzer import (
+    FAST_QUEUE,
+    _max_fast,
     _max_full,
     _max_short,
     _max_snippet,
     get_engine_list,
     shutdown_analyzer,
+    warm_fast_onnx,
 )
 from app.config import FIRST_PARTY_ORIGINS, STATIC_DIR, TEMPLATES_DIR
 from app.database import (
@@ -38,6 +48,7 @@ from app.direct_quota import DirectQuotaMiddleware
 from app.engine_status import get_health_summary, mark_failed, mark_loaded
 from app.queue_manager import QueueManager
 from app.routes.api import router as api_router
+from app.routes.og import router as og_router
 from app.routes.queue import router as queue_router
 from app.routes.web import router as web_router
 
@@ -60,19 +71,22 @@ async def lifespan(app: FastAPI):
     if purged:
         log.info(f"Purged {purged} stale cached report(s) with engine load failures")
 
-    # Enforce the retention window promised on /privacy, at boot and then daily.
+    # Enforce the configured retention window (no-op when SLOPTOTAL_RETENTION_DAYS=0), at boot and daily.
     expired = await purge_expired_reports()
     if expired:
         log.info(f"Purged {expired} report(s) older than {REPORT_RETENTION_DAYS} days")
     retention_task = asyncio.create_task(_retention_loop())
 
     _preload_models()
+    warm_fast_onnx()
 
     queue_manager = QueueManager(
         max_snippet=_max_snippet,
         max_quick=_max_snippet,
         max_full=_max_full,
         max_short=_max_short,
+        max_fast=_max_fast,
+        fast_queue=FAST_QUEUE,
     )
     await queue_manager.start()
     app.state.queue_manager = queue_manager
@@ -107,7 +121,19 @@ app.state.queue_manager = None  # set in lifespan
 # Include routers
 app.include_router(web_router)
 app.include_router(api_router)
+app.include_router(og_router)
 app.include_router(queue_router)
+
+
+STAR_LINE = (
+    "SlopTotal is free and open source. If it helps you, a star helps others "
+    "find it: https://github.com/pablocaeg/sloptotal"
+)
+
+
+def _quiet() -> bool:
+    """SLOPTOTAL_QUIET=1 drops the one-line star invitation from the startup log."""
+    return os.getenv("SLOPTOTAL_QUIET", "").strip().lower() in {"1", "true", "yes"}
 
 
 async def _retention_loop():
@@ -152,6 +178,7 @@ def _preload_models():
                 "app.engines.classifier_superannotate",
                 "_load_model",
             ),
+            ("Chinese XLM-R", "app.engines.classifier_zh", "_load_model"),
         ]
 
         import importlib
@@ -166,7 +193,9 @@ def _preload_models():
                 mark_failed(module_path.rsplit(".", 1)[1], e)
                 log.warning(f"{name} preload failed: {e}")
 
-        log.info("Model preloading complete — 23 engines ready")
+        log.info("Model preloading complete — 24 engines ready")
+        if not _quiet():
+            log.info(STAR_LINE)
 
         # NOTE: GPT-2 Large (774M) is NOT pre-warmed here. It loads on-demand
         # for full analysis only. Loading it eagerly would add ~3-5s startup

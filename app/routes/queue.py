@@ -34,10 +34,27 @@ async def api_queue_ticket(request: Request, ticket_id: str):
         raise HTTPException(status_code=404, detail="Queue not initialized")
 
     status = queue_manager.get_ticket_status(ticket_id)
+    # Follow a fallback redirect from the fast lane into full/short without holding fast slots.
+    for _ in range(2):
+        if (
+            status
+            and status["status"] == "completed"
+            and isinstance(status.get("result"), dict)
+            and status["result"].get("redirect_ticket_id")
+        ):
+            status = queue_manager.get_ticket_status(
+                status["result"]["redirect_ticket_id"]
+            )
+            continue
+        break
     if status is None:
         raise HTTPException(status_code=404, detail="Ticket not found or expired")
 
     if status["status"] == "completed":
-        return status["result"]
+        res = status["result"]
+        if isinstance(res, dict) and res.get("error") and not res.get("report_id"):
+            code = 429 if "retry_after" in res else 503
+            return JSONResponse(res, status_code=code)
+        return res
     else:
         return JSONResponse(status, status_code=202)

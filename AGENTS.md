@@ -1,11 +1,43 @@
 # AGENTS.md
 
-Guidance for AI coding assistants (Claude Code, Cursor, Codex, Copilot, ...) and
-for humans who like a short brief. Read this before changing code.
+Guidance for AI agents and coding assistants (Claude Code, Cursor, Codex,
+Copilot, ...) and for humans who like a short brief: how to run SlopTotal as a
+tool, then what to know before changing its code.
+
+## Using SlopTotal as a tool
+
+To install and run it for a user rather than change its code:
+
+```bash
+docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
+until docker logs sloptotal 2>&1 | grep -q "Model preloading complete"; do sleep 10; done
+curl -s -X POST http://localhost:8000/api/analyze -H "Content-Type: application/json" \
+  -d '{"text": "At least 50 characters of the text to check go here, the longer the better."}'
+```
+
+- The image is built for `linux/amd64` and `linux/arm64` (Apple Silicon
+  included). Without Docker, install from source: Python 3.10 to 3.14, `pip install -r
+  requirements.txt`, `./scripts/start.sh`. It also listens on port 8000.
+- The first start downloads about 10 GB of models; loaded they take about
+  9.6 GB of RAM. No GPU, key or account is needed.
+- `POST /api/analyze` takes `text` (50+ characters) or `url`. 200 is the
+  report (`overall_score` 0-100, `overall_verdict`, `engine_results`). 202 is
+  a queue ticket: poll `GET /api/queue/ticket/{ticket_id}`. 429: wait
+  `retry_after` seconds. Schema: `/openapi.json`.
+- Scores of 55 and up are "Likely AI"; under about 80 words a score is a weak
+  signal. Tell the user a score is evidence, not proof.
+- As an MCP tool (`analyze_text`, `analyze_url`, `check_website_builder`):
+  `claude mcp add sloptotal -- uvx sloptotal-mcp` (PyPI), or with Docker
+  `claude mcp add sloptotal -- docker run -i --rm
+  --add-host=host.docker.internal:host-gateway ghcr.io/pablocaeg/sloptotal-mcp`.
+  Walkthrough: https://sloptotal.com/ai-detector-mcp/ Other clients: `integrations/mcp/README.md`. Registry name:
+  `io.github.pablocaeg/sloptotal`.
+- Full guide, with offline use, GPU, updates and fixes:
+  https://sloptotal.com/self-host/ (Markdown: https://sloptotal.com/self-host.md).
 
 ## What this is
 
-SlopTotal is a self-hosted AI text detector: 23 engines (neural classifiers,
+SlopTotal is a self-hosted AI text detector: 24 engines (neural classifiers,
 statistical tests on GPT-2, linguistic heuristics) run in parallel and a
 calibrated ensemble turns them into one score. It also checks whether a website
 was built with an AI app builder. FastAPI backend, Jinja2 + vanilla JS UI, SQLite.
@@ -36,8 +68,8 @@ benchmarks/              speed and load scripts
 pip install -r requirements-dev.txt
 pytest -q                                  # ~7 s, no downloads
 ruff check app tests scripts && ruff format --check app tests scripts
-uvicorn app.main:app --port 8000           # first run downloads ~9 GB of models
-python scripts/smoke_test.py               # every route, all 23 engines, live
+uvicorn app.main:app --port 8000           # first run downloads ~10 GB of models
+python scripts/smoke_test.py               # every route, all 24 engines, live
 ```
 
 ## Rules that are not obvious from the code

@@ -1,92 +1,93 @@
 {
-  "version": "2026-10-10",
+  "version": "2026-12-08",
   "source": "tests/eval/slopbench (fit.py, fit_multilingual.py)",
   "multilingual": {
-    "short_alpha": 81.9,
+    "short_alpha": 82.64,
     "short_ref_words": 150,
-    "intercept": 5.5363,
+    "intercept": 5.8944,
     "weights": {
       "classifier_bert_raid": 0.0,
       "binoculars": 0.0,
-      "burstiness": 0.1096,
-      "classifier_chatgpt": 0.1155,
+      "burstiness": 0.1098,
+      "classifier_chatgpt": 0.2012,
+      "classifier_zh": 0.3956,
       "cross_perplexity": 0.0,
-      "classifier_desklib": 0.0229,
+      "classifier_desklib": 0.0432,
       "diveye": 0.0,
-      "classifier_e5": 0.2421,
+      "classifier_e5": 0.2268,
       "classifier_fakespot": 0.0,
-      "fast_detectgpt": 0.1581,
+      "fast_detectgpt": 0.1628,
       "formulaic": 0.0,
       "gltr": 0.0,
-      "linguistic": 0.015,
+      "linguistic": 0.0156,
       "log_rank": 0.0,
-      "classifier_openai": 0.031,
+      "classifier_openai": 0.014,
       "perplexity": 0.0,
-      "classifier_remodetect": 0.9038,
+      "classifier_remodetect": 0.8915,
       "readability": 0.0,
       "sentiment": 0.0,
-      "structural": 0.2295,
-      "classifier_superannotate": 0.1783,
-      "classifier_tmr": 0.1802,
+      "structural": 0.2197,
+      "classifier_superannotate": 0.1836,
+      "classifier_tmr": 0.1799,
       "vocabulary": 0.0
     },
-    "default_offset": -0.5385,
+    "default_offset": -0.564,
     "languages": {
       "ar": {
-        "offset": -1.1185,
+        "offset": -1.121,
         "status": "experimental"
       },
       "de": {
-        "offset": -1.5715,
+        "offset": -1.5727,
         "status": "supported"
       },
       "es": {
-        "offset": -0.4565,
+        "offset": -0.51,
         "status": "supported"
       },
       "fr": {
-        "offset": -0.7151,
+        "offset": -0.6988,
         "status": "supported"
       },
       "hi": {
-        "offset": -0.3106,
+        "offset": -0.3184,
         "status": "unsupported"
       },
       "it": {
-        "offset": -0.4094,
+        "offset": -0.4532,
         "status": "supported"
       },
       "ja": {
-        "offset": -0.8092,
+        "offset": -0.821,
         "status": "supported"
       },
       "ko": {
-        "offset": -0.317,
+        "offset": -0.3219,
         "status": "experimental"
       },
       "nl": {
-        "offset": -0.6204,
+        "offset": -0.618,
         "status": "supported"
       },
       "pl": {
-        "offset": -0.2666,
+        "offset": -0.3098,
         "status": "supported"
       },
       "pt": {
-        "offset": -0.7635,
+        "offset": -0.7813,
         "status": "supported"
       },
       "ru": {
-        "offset": -0.972,
+        "offset": -0.9061,
         "status": "supported"
       },
       "tr": {
-        "offset": 0.5528,
+        "offset": 0.6061,
         "status": "unsupported"
       },
       "zh": {
-        "offset": -0.1435,
-        "status": "unsupported"
+        "offset": 1.1298,
+        "status": "supported"
       }
     }
   },
@@ -97,6 +98,7 @@
       "binoculars": 0.0951,
       "burstiness": 0.0074,
       "classifier_chatgpt": 0.0,
+      "classifier_zh": 0.0,
       "cross_perplexity": 0.0,
       "classifier_desklib": 0.3686,
       "diveye": 0.0,

@@ -5,11 +5,14 @@ import torch
 from transformers import GPT2LMHeadModel, GPT2TokenizerFast
 
 from app.autoconfig import get_device
+from app.config import MODEL_REVISIONS
 from app.engines.base import BaseEngine
 from app.model_pool import LOAD_LOCK as _load_lock
 from app.schemas import EngineResult, score_to_engine_verdict
 
 # DistilGPT-2 as a second, smaller model
+_DISTIL_NAME = "distilgpt2"
+_DISTIL_REVISION = MODEL_REVISIONS[_DISTIL_NAME]
 _distil_model = None
 _distil_tokenizer = None
 _distil_lock = threading.Lock()
@@ -20,8 +23,12 @@ def _load_distil_model():
     if _distil_model is None:
         with _load_lock:
             if _distil_model is None:
-                _distil_tokenizer = GPT2TokenizerFast.from_pretrained("distilgpt2")
-                model = GPT2LMHeadModel.from_pretrained("distilgpt2")
+                _distil_tokenizer = GPT2TokenizerFast.from_pretrained(
+                    _DISTIL_NAME, revision=_DISTIL_REVISION
+                )
+                model = GPT2LMHeadModel.from_pretrained(
+                    _DISTIL_NAME, revision=_DISTIL_REVISION
+                )
                 model.eval().to(get_device())
                 # Publish the model last: readers test it, so the tokenizer must
                 # already be set and the model already in eval mode when they see it.

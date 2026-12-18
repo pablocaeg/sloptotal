@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncGenerator
 from concurrent.futures import ThreadPoolExecutor
 
+from app import cpu_reservation
 from app.cache import compute_text_hash, is_cacheable_report
 from app.calibration import (
     CALIBRATION_VERSION,
@@ -16,6 +17,7 @@ from app.calibration import (
 )
 from app.config import (
     CACHE_ENABLED,
+    FAST_ONNX_ENABLED,
     MAX_ANALYSED_CHARS,
     QUICK_AI_MIN,
     QUICK_CLEAN_MAX,
@@ -47,8 +49,15 @@ from app.engines.classifier_e5 import ClassifierE5Engine
 from app.engines.classifier_fakespot import ClassifierFakespotEngine
 from app.engines.classifier_openai import ClassifierOpenAIEngine
 from app.engines.classifier_remodetect import ClassifierReMoDetectEngine
+from app.engines.classifier_sloptotal_fast import (
+    ClassifierSlopTotalFastEngine,
+    is_fast_onnx_available,
+    mark_fast_onnx_failed,
+    mark_fast_onnx_ok,
+)
 from app.engines.classifier_superannotate import ClassifierSuperAnnotateEngine
 from app.engines.classifier_tmr import ClassifierTMREngine
+from app.engines.classifier_zh import ClassifierChineseEngine
 from app.engines.cross_perplexity import CrossPerplexityEngine
 from app.engines.diveye import DivEyeEngine
 from app.engines.fast_detectgpt import FastDetectGPTEngine
@@ -86,11 +95,17 @@ _scoring_left: dict[str, set[str]] = {}
 # under, so a full request never reuses one.
 _fast_reports: set[str] = set()
 FAST_TAG = f"{CALIBRATION_VERSION}+fast"
+FAST_ONNX_TAG = f"{CALIBRATION_VERSION}+fast_onnx"
+FAST_ONNX_TIMEOUT_SECS = 10.0
+# Waiting for a turn on the model is queueing, not failure; only a wait this
+# long (an earlier inference stuck holding the model) counts as one.
+FAST_ONNX_TURN_SECS = 60.0
 
 # Lock for pending dict modifications
 _pending_lock = asyncio.Lock()
 
 # --- Shared engine instances (deduplicated across snippet/quick/full lists) ---
+_fast_onnx_engine = ClassifierSlopTotalFastEngine()
 _bert_raid_engine = ClassifierBERTRaidEngine()
 _e5_engine = ClassifierE5Engine()
 _fakespot_engine = ClassifierFakespotEngine()
@@ -101,6 +116,16 @@ _structural_engine = StructuralEngine()
 _vocabulary_engine = VocabularyEngine()
 _readability_engine = ReadabilityEngine()
 _sentiment_engine = SentimentEngine()
+
+# Instant (<1ms) heuristic engines paired with SlopTotal Multilingual Fast in fast ONNX reports
+_FAST_INSTANT_ENGINES = [
+    ("linguistic", _linguistic_engine),
+    ("formulaic", _formulaic_engine),
+    ("structural", _structural_engine),
+    ("vocabulary", _vocabulary_engine),
+    ("readability", _readability_engine),
+    ("sentiment", _sentiment_engine),
+]
 
 # Snippet engines - Fakespot only (sole ML engine with genuine discriminative power)
 # BERT/E5/TMR removed: they detect formality, not AI authorship (gap <10%)
@@ -150,6 +175,7 @@ _engines = [
         "classifier_superannotate",
         ClassifierSuperAnnotateEngine(),
     ),  # RoBERTa-large, low FPR
+    ("classifier_zh", ClassifierChineseEngine()),  # XLM-R, Chinese text only
     # Tier D — GPT-2 derived statistics
     ("gltr", GLTREngine()),
     ("log_rank", LogRankEngine()),
@@ -183,6 +209,7 @@ _ENGINE_COST = {
     "classifier_fakespot": 2,
     "classifier_openai": 2,
     "classifier_chatgpt": 2,
+    "classifier_zh": 1,
     "perplexity": 2,
     "cross_perplexity": 2,
 }
@@ -208,13 +235,20 @@ _cpu_count = os.cpu_count() or 6
 _reserved = int(os.getenv("SLOPTOTAL_RESERVED_CORES", "2"))
 _usable = max(_cpu_count - _reserved, 2)
 
+# Heavy executors keep their threads (and the torch threads those start) on the
+# heavy CPUs at a lower priority when SLOPTOTAL_FAST_RESERVED_CPUS is set; no-op
+# otherwise (app/cpu_reservation.py).
+_heavy_init = cpu_reservation.heavy_thread_init
+
 _snippet_executor = ThreadPoolExecutor(
     max_workers=int(os.getenv("SLOPTOTAL_SNIPPET_WORKERS", str(min(6, _usable)))),
     thread_name_prefix="snippet",
+    initializer=_heavy_init,
 )
 _full_executor = ThreadPoolExecutor(
     max_workers=int(os.getenv("SLOPTOTAL_FULL_WORKERS", str(_usable))),
     thread_name_prefix="full",
+    initializer=_heavy_init,
 )
 # Texts that fit in one window of the large models run in their own lane, so
 # they never wait behind the windows of a long text (benchmarks/perf/replay.py).
@@ -222,16 +256,40 @@ SHORT_LANE_WORDS = int(os.getenv("SLOPTOTAL_SHORT_LANE_WORDS", "350"))
 _short_executor = ThreadPoolExecutor(
     max_workers=int(os.getenv("SLOPTOTAL_SHORT_WORKERS", "4")),
     thread_name_prefix="short",
+    initializer=_heavy_init,
 )
 _executors = {"full": _full_executor, "short": _short_executor}
 # The cheap engines get their own threads, so the first results of a report
 # show at once even while other analyses fill the model lanes.
-_cheap_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="cheap")
+_cheap_executor = ThreadPoolExecutor(
+    max_workers=2, thread_name_prefix="cheap", initializer=_heavy_init
+)
+# Fast mode (the ONNX model and its 6 instant checks) gets its own threads on
+# the reserved CPUs, so heavy analyses can never hold it up. Only fast-mode work
+# is ever submitted here. Without a reservation it shares the snippet/cheap
+# executors as before.
+_fast_cpus = cpu_reservation.fast_cpus()
+_fast_executor: ThreadPoolExecutor | None = (
+    ThreadPoolExecutor(
+        max_workers=len(_fast_cpus),
+        thread_name_prefix="fast",
+        initializer=cpu_reservation.fast_thread_init,
+    )
+    if _fast_cpus
+    else None
+)
+_fast_model_executor = _fast_executor or _snippet_executor
+_fast_instant_executor = _fast_executor or _cheap_executor
+# Fast-mode web scans run in their own queue lane: as many at once as the fast
+# executor has threads. SLOPTOTAL_FAST_QUEUE caps how many may wait (then 429);
+# unset or 0 = no cap: every fast scan waits its turn.
+FAST_QUEUE = int(os.getenv("SLOPTOTAL_FAST_QUEUE", "0")) or None
 
 # --- HTTP-level concurrency guards (Phase 4) ---
 _max_full = int(os.getenv("SLOPTOTAL_MAX_CONCURRENT_FULL", "2"))
 _max_short = int(os.getenv("SLOPTOTAL_MAX_CONCURRENT_SHORT", "2"))
 _max_snippet = int(os.getenv("SLOPTOTAL_MAX_CONCURRENT_SNIPPET", "4"))
+_max_fast = len(_fast_cpus) if _fast_cpus else _max_snippet
 _full_semaphore = asyncio.Semaphore(_max_full)
 _snippet_semaphore = asyncio.Semaphore(_max_snippet)
 
@@ -250,8 +308,68 @@ def shutdown_analyzer() -> None:
     _full_executor.shutdown(wait=True, cancel_futures=False)
     _short_executor.shutdown(wait=True, cancel_futures=False)
     _cheap_executor.shutdown(wait=True, cancel_futures=False)
+    if _fast_executor is not None:
+        _fast_executor.shutdown(wait=True, cancel_futures=False)
     cleanup_connections()
     log.info("Analyzer shutdown complete")
+
+
+async def fast_model_score(text: str) -> EngineResult | None:
+    """Score text with the fast ONNX model, or None if the model failed.
+
+    The FAST_ONNX_TIMEOUT_SECS limit covers the inference alone, from the moment
+    this text has the model to itself: waiting for an executor thread or for the
+    model lock is queueing, not failure. Only real failures (load error,
+    inference exception, one inference over the limit) are counted, and fast
+    mode turns off only after several in a row (mark_fast_onnx_failed).
+    """
+    loop = asyncio.get_running_loop()
+    started = loop.create_future()
+
+    def _on_start() -> None:
+        loop.call_soon_threadsafe(lambda: started.done() or started.set_result(None))
+
+    fut = loop.run_in_executor(
+        _fast_model_executor, _fast_onnx_engine.analyze_timed, text, _on_start
+    )
+    try:
+        await asyncio.wait(
+            {fut, started},
+            timeout=FAST_ONNX_TURN_SECS,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not fut.done() and not started.done():
+            # The model never came free: an earlier inference is stuck on it.
+            raise RuntimeError(f"no turn on the model in {FAST_ONNX_TURN_SECS:g}s")
+        result = await asyncio.wait_for(asyncio.shield(fut), FAST_ONNX_TIMEOUT_SECS)
+    except Exception as e:
+        if isinstance(e, asyncio.TimeoutError):
+            reason = f"inference over {FAST_ONNX_TIMEOUT_SECS:g}s"
+        else:
+            reason = f"{type(e).__name__}: {e}"
+        mark_fast_onnx_failed(reason)
+        return None
+    finally:
+        if not started.done():
+            started.cancel()
+    mark_fast_onnx_ok()
+    return result
+
+
+def warm_fast_onnx() -> None:
+    """Load the fast ONNX session in the background on a fast-executor thread,
+    so its intra-op threads start on the reserved CPUs and the first fast scan
+    does not pay the load. Only with a CPU reservation and fast mode on."""
+    if _fast_executor is None or not FAST_ONNX_ENABLED or not is_fast_onnx_available():
+        return
+
+    def _warm() -> None:
+        try:
+            _fast_onnx_engine.analyze("Warm-up text for the fast model.")
+        except Exception as e:
+            log.warning(f"Fast ONNX warm-up failed: {type(e).__name__}: {e}")
+
+    _fast_executor.submit(_warm)
 
 
 def _run_engine(engine, text: str, fast: bool = False) -> EngineResult:
@@ -302,6 +420,100 @@ def fit_to_limit(text: str, limit: int = MAX_ANALYSED_CHARS) -> str:
         return text
     cut = text.rfind(" ", 0, limit)
     return text[: cut if cut > limit // 2 else limit].rstrip()
+
+
+async def run_fast_onnx_report(
+    text: str,
+    source_type: str = "text",
+    source: str = "",
+) -> tuple[str, bool] | None:
+    """Run SlopTotal Multilingual Fast (ONNX INT8) + 6 instant heuristic engines
+    and persist a complete 7-engine report (~0.4s on CPU, zero full-lane load).
+
+    Returns (report_id, is_cached), or None on any ONNX load/inference failure
+    so callers transparently fall back to the existing full/fast pipeline.
+    """
+    input_chars = len(text)
+    text = fit_to_limit(text)
+    text_hash = compute_text_hash(text)
+
+    if CACHE_ENABLED:
+        for tag in (CALIBRATION_VERSION, FAST_ONNX_TAG, FAST_TAG):
+            cached = await get_report_by_hash(text_hash, tag)
+            if cached and is_cacheable_report(cached):
+                log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")
+                return cached.id, True
+
+    if not is_fast_onnx_available():
+        return None
+
+    loop = asyncio.get_event_loop()
+    fast_result = await fast_model_score(text)
+    if fast_result is None:
+        return None
+
+    instant_results: list[tuple[str, EngineResult]] = [
+        ("classifier_sloptotal_fast", fast_result)
+    ]
+    for key, engine in _FAST_INSTANT_ENGINES:
+        try:
+            res = await loop.run_in_executor(
+                _fast_instant_executor, _run_engine, engine, text, True
+            )
+        except Exception as e:
+            log.warning(f"Fast instant engine {key} failed: {e}")
+            res = EngineResult(
+                engine_name=engine.name,
+                score=0.0,
+                verdict=score_to_engine_verdict(0.0),
+                details=f"Engine error: {type(e).__name__}",
+                description=engine.description,
+            )
+        instant_results.append((key, res))
+
+    report_id = uuid.uuid4().hex[:12]
+    word_count = count_words(text)
+    overall_score = round(max(0.0, min(100.0, fast_result.score * 100.0)), 1)
+    overall_verdict = score_to_verdict_str(overall_score)
+    # Match full-pipeline flagging threshold (>= 0.4)
+    engines_flagged = sum(1 for _, r in instant_results if r.score >= 0.4)
+
+    await create_report(
+        report_id=report_id,
+        text_hash=text_hash,
+        source_type=source_type,
+        source=source if source else text[:100],
+        text_excerpt=text,
+        word_count=word_count,
+        engines_total=len(instant_results),
+        input_chars=input_chars,
+    )
+
+    def _persist_fast_results() -> None:
+        for key, r in instant_results:
+            insert_engine_result_sync(
+                report_id=report_id,
+                engine_key=key,
+                engine_name=r.engine_name,
+                score=r.score,
+                verdict=r.verdict.value,
+                details=r.details,
+                description=r.description,
+            )
+        update_report_score_sync(
+            report_id=report_id,
+            overall_score=overall_score,
+            overall_verdict=overall_verdict,
+            engines_flagged=engines_flagged,
+            calibration=FAST_ONNX_TAG,
+        )
+
+    await loop.run_in_executor(None, _persist_fast_results)
+    await mark_report_complete(report_id)
+    log.info(
+        f"Fast ONNX report {report_id} complete ({word_count}w, score={overall_score})"
+    )
+    return report_id, False
 
 
 async def start_analysis(
@@ -773,6 +985,54 @@ async def _quick_analyze_text_inner(text: str) -> dict:
     start_time = time.perf_counter()
 
     loop = asyncio.get_event_loop()
+
+    if (
+        FAST_ONNX_ENABLED
+        and count_words(text) <= SHORT_LANE_WORDS
+        and is_fast_onnx_available()
+    ):
+        fast_res = await fast_model_score(text)
+    else:
+        fast_res = None
+    if fast_res is not None:
+        try:
+            ling_res = await loop.run_in_executor(
+                _fast_instant_executor, _run_engine, _linguistic_engine, text, True
+            )
+            form_res = await loop.run_in_executor(
+                _fast_instant_executor, _run_engine, _formulaic_engine, text, True
+            )
+            overall_score = round(max(0.0, min(100.0, fast_res.score * 100.0)), 1)
+            verdict = quick_verdict(overall_score)
+            confidence = (
+                "high" if overall_score <= 25 or overall_score >= 75 else "medium"
+            )
+            elapsed_ms = (time.perf_counter() - start_time) * 1000
+            return {
+                "score": overall_score,
+                "verdict": verdict,
+                "confidence": confidence,
+                "engines": [
+                    {
+                        "engine": "classifier_sloptotal_fast",
+                        "score": overall_score,
+                        "verdict": fast_res.verdict.value,
+                    },
+                    {
+                        "engine": "linguistic",
+                        "score": round(ling_res.score * 100, 1),
+                        "verdict": ling_res.verdict.value,
+                    },
+                    {
+                        "engine": "formulaic",
+                        "score": round(form_res.score * 100, 1),
+                        "verdict": form_res.verdict.value,
+                    },
+                ],
+                "elapsed_ms": round(elapsed_ms, 1),
+            }
+        except Exception as e:
+            log.warning(f"Quick fast-mode checks failed: {type(e).__name__}: {e}")
 
     # Run all 4 quick engines in parallel
     futures = []

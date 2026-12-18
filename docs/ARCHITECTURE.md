@@ -28,7 +28,7 @@ FastAPI application with hardware-aware auto-configuration.
 **Core:**
 - `app/analyzer.py` -- Engine orchestration, batch inference
 - `app/calibration.py` -- The overall score, its confidence and language support, from the fits in `app/calibration.json`
-- `app/engines/` -- 23 detection engines, each inheriting from `BaseEngine`
+- `app/engines/` -- 24 detection engines, each inheriting from `BaseEngine`
 - `app/config.py` -- Engine weights, scoring thresholds, paths
 - `app/schemas.py` -- Pydantic models for requests/responses
 - `app/autoconfig.py` -- Hardware detection (CPU/GPU/RAM), profile selection (lite/standard/performance)
@@ -99,7 +99,7 @@ Verdict bands (`SCORE_CLEAN` ... `SCORE_LIKELY_AI`) live only in `config.py`; th
 Browser POST /api/web/analyze
     → QueueManager checks capacity
     → start_analysis() creates report in SQLite
-    → 23 engines run in parallel via _full_executor
+    → 24 engines run in parallel via _full_executor
     → Each engine callback: insert result → recalculate score → push to asyncio.Queue
     → Browser receives report_id, opens /report/{id}
     → EventSource /api/stream/{id} yields SSE events as engines complete

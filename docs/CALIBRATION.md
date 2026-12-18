@@ -55,11 +55,11 @@ The four edges are the middle four knots in `band_knots`. The first knot is 6 be
 
 Text that is not English uses `multilingual`. It has the same weighted sum, with these differences:
 
-- **One set of `weights` and one `intercept` for every language.** The English weights do not carry over: ReMoDetect is the only classifier that keeps working across scripts, and it has by far the largest weight here. 11 of the 23 engines have weight.
+- **One set of `weights` and one `intercept` for every language.** The English weights do not carry over: ReMoDetect is the only classifier that keeps working across scripts, and it has by far the largest weight here, followed by the Chinese engine, which scores only Chinese text and is ignored for every other language (`LANGUAGE_ONLY` in `app/calibration.py`). 12 of the 24 engines have weight.
 - **`languages`** has an entry per language with an `offset` and a `status`. The same quality of text lands in a different place on the scale in each language, so the language's offset is added to `z`. Each offset is chosen so that about 5% of that language's human text scores above 45.
 - **`default_offset`** is the median of the per-language offsets. It is used for any language not listed.
 - **`status`** says how far to trust a language, from 5-fold cross-validation inside that language. `supported` needs an AUC of at least 0.90 and at least 60% of AI text caught at 45. `experimental` needs an AUC of at least 0.80. Anything lower is `unsupported`. A language not listed at all is `unsupported`. The current statuses are in the README's [Scoring](../README.md#scoring) section.
-- **`short_alpha` and `short_ref_words`** handle short texts. Below `short_ref_words` (150) words, `short_alpha * (1/words - 1/short_ref_words)` is subtracted from `z`. With the current `short_alpha` of 81.9 that is 1.09 at 50 words and 0.27 at 100, and nothing from 150 words up. `short_alpha` is fitted so that about 5% of short human text still lands above 45. Scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) skip it.
+- **`short_alpha` and `short_ref_words`** handle short texts. Below `short_ref_words` (150) words, `short_alpha * (1/words - 1/short_ref_words)` is subtracted from `z`. With the current `short_alpha` of 82.6 that is 1.10 at 50 words and 0.28 at 100, and nothing from 150 words up. `short_alpha` is fitted so that about 5% of short human text still lands above 45. Scripts written without spaces (Chinese, Japanese, Thai, Lao, Khmer, Burmese) skip it.
 - **The score is `100 / (1 + e^-z)`.** There are no `band_knots`. The offset puts the 45 edge in the right place for each language, but the other edges are not set separately.
 
 ## The quick section
@@ -105,3 +105,14 @@ Each command replaces only its own section of `app/calibration.json` and sets `v
 Run on the committed files, these three commands reproduce all three sections exactly. Only the `version` date changes.
 
 If you change an engine, a weight or the calibration, re-run the corpora and report the before and after numbers in the pull request, as [AGENTS.md](../AGENTS.md) asks.
+
+## Updating a model
+
+Every engine loads its model at the exact commit pinned in `MODEL_REVISIONS` in [`app/config.py`](../app/config.py), the commit this file was fitted on, so a new upload by a model's author cannot change scores on the next cold start. Pinned does not mean frozen: once a week [`.github/workflows/model-updates.yml`](../.github/workflows/model-updates.yml) compares every pin with the model's current `main` on Hugging Face and keeps one open issue labelled `model-update` listing each model with a newer commit, its pinned and new commit and the upstream date. `python scripts/check_model_updates.py` runs the same check locally (`--issue-body FILE` writes the issue text without opening anything).
+
+To adopt a newer commit:
+
+1. Change the model's SHA in `MODEL_REVISIONS` to the full 40-character commit.
+2. Start a local server and re-score SlopBench, its short cuts and the multilingual corpus with it (see "Reproducing it" in the [SlopBench README](../tests/eval/slopbench/README.md)), including the pre-1920 classics.
+3. If the engine's scores moved, refit with the three commands above and compare the reports with the current ones; if they did not move, the pin change alone is enough.
+4. Open a PR with the pin change, the new results files and, if refitted, `calibration.json` and the before/after numbers, as [AGENTS.md](../AGENTS.md) asks. Close the `model-update` issue once every listed model is either bumped or deliberately kept.

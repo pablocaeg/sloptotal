@@ -1,0 +1,64 @@
+name: Model updates
+
+# Every model is pinned to an exact commit (MODEL_REVISIONS in app/config.py)
+# so scores cannot move without a recalibration. Pinned must not mean frozen:
+# once a week this compares each pin with the model's current main on the
+# Hugging Face Hub and keeps one open issue labelled "model-update" listing the
+# models with a newer commit. Bumping a pin is a normal PR (docs/CALIBRATION.md,
+# "Updating a model"). Run it by hand with dry_run to only print the issue body.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Print the issue body instead of opening or updating the issue
+        type: boolean
+        default: false
+
+permissions:
+  issues: write
+
+concurrency:
+  group: model-updates
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # No checkout: the token has issues: write and nothing else, so the two
+      # files the check needs are fetched from the public repo at this commit.
+      - name: Fetch the check
+        run: |
+          base="https://raw.githubusercontent.com/${{ github.repository }}/${{ github.sha }}"
+          mkdir -p app scripts
+          curl -fsSL "$base/app/config.py" -o app/config.py
+          curl -fsSL "$base/app/__init__.py" -o app/__init__.py
+          curl -fsSL "$base/scripts/check_model_updates.py" -o scripts/check_model_updates.py
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Compare pins with the Hub
+        id: check
+        run: |
+          # Exit status 1 only means a newer upstream commit exists.
+          python scripts/check_model_updates.py --issue-body issue.md || true
+          if [ -s issue.md ]; then echo "newer=true" >> "$GITHUB_OUTPUT"; else echo "newer=false" >> "$GITHUB_OUTPUT"; fi
+          cat issue.md 2>/dev/null || echo "Every pin matches its upstream main."
+      - name: Open or update the model-update issue
+        if: steps.check.outputs.newer == 'true' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh label create model-update --color 1d76db \
+            --description "A pinned Hugging Face model has a newer upstream commit" 2>/dev/null || true
+          number=$(gh issue list --label model-update --state open --json number --jq '.[0].number')
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --body-file issue.md
+          else
+            gh issue create --title "Newer upstream commits for pinned models" \
+              --label model-update --body-file issue.md
+          fi

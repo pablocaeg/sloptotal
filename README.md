@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: open-source AI text detector that runs 23 detection engines on your own hardware" width="100%"></a>
+  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: open-source AI text detector that runs 24 detection engines on your own hardware" width="100%"></a>
 </p>
 
 <p align="center">
@@ -10,6 +10,7 @@
   <a href="https://github.com/pablocaeg/sloptotal/stargazers"><img src="https://img.shields.io/github/stars/pablocaeg/sloptotal?style=flat&color=e3b341&logo=github" alt="GitHub stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2d8a4e" alt="MIT license"></a>
   <a href="https://sloptotal.com"><img src="https://img.shields.io/badge/live%20demo-sloptotal.com-b5282e" alt="Live demo"></a>
+  <a href="https://github.com/josephmisiti/awesome-machine-learning#python-natural-language-processing"><img src="https://awesome.re/mentioned-badge-flat.svg" alt="Mentioned in Awesome Machine Learning"></a>
 </p>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a></p>
@@ -31,11 +32,121 @@ it publishes how accurate that is, failures included.
   <img src="docs/assets/demo.gif" alt="Trying the sample text on sloptotal.com: the calibrated score, the verdict band and every engine’s vote" width="820">
 </p>
 
-**Try it:** [sloptotal.com](https://sloptotal.com) · **Run it:** `docker run -p 8000:8000 ghcr.io/pablocaeg/sloptotal`
+**Try it:** [sloptotal.com](https://sloptotal.com) · **Run locally:** `docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal` ([guide](https://sloptotal.com/self-host/))
+
+<a name="quick-start"></a>
+
+## Run locally
+
+Prefer to watch? [75-second walkthrough on YouTube](https://www.youtube.com/watch?v=QwM7Ri4BscQ).
+
+Docker (x86-64 or ARM, Apple Silicon included), one command:
+
+```bash
+docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
+```
+
+The first start downloads about 10 GB of models into the `sloptotal-models`
+volume, so later starts are quick. Wait until the log says they are loaded,
+then open <http://localhost:8000>:
+
+```bash
+until docker logs sloptotal 2>&1 | grep -q "Model preloading complete"; do sleep 10; done
+```
+
+Check that it works:
+
+```bash
+curl -s -X POST http://localhost:8000/api/analyze \
+  -H "Content-Type: application/json" \
+  -d '{"text": "Artificial intelligence has fundamentally transformed the landscape of modern education, offering unprecedented opportunities for personalized learning. Moreover, it is important to note that these tools foster critical thinking and collaboration among students."}'
+```
+
+It returns a JSON report: `overall_score` (0-100), `overall_verdict` and the
+23 `engine_results`. `curl -s http://localhost:8000/health` returns
+`"status":"healthy"`.
+
+**Requirements.** About 12 GB of RAM (the loaded models take about 9.6 GB, an
+estimate; see [docs/MODELS.md](docs/MODELS.md)) and about 10 GB of disk. No GPU,
+account or API key. The image is built for `linux/amd64` and `linux/arm64`, so
+it runs natively on Apple Silicon and ARM servers such as AWS Graviton.
+
+**From source** (Python 3.10 to 3.14; macOS ships 3.9, which is too old):
+
+```bash
+git clone https://github.com/pablocaeg/sloptotal.git
+cd sloptotal
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+./scripts/start.sh    # or: uvicorn app.main:app --port 8000
+```
+
+Models go to `~/.cache/huggingface` unless `HF_HOME` is set.
+`python scripts/smoke_test.py` then checks every route and all 24 engines.
+To build the image yourself: `docker compose -f docker/docker-compose.yml up -d`.
+
+The Docker image uses CPU-only PyTorch; for an NVIDIA GPU, install from source
+and follow [Configuration](#configuration). Offline use, updates and common
+problems are in the [self-hosting guide](https://sloptotal.com/self-host/)
+([Markdown](https://sloptotal.com/self-host.md)).
+
+## For AI agents
+
+Installing SlopTotal for a user, or calling it as a tool:
+
+1. `docker --version`. With Docker (x86-64 or arm64): use the Docker command
+   above. With no Docker: install from source.
+2. Start it, then wait for `Model preloading complete` in the log (the loop
+   above). The first start takes minutes: it downloads about 10 GB.
+3. Check it with the `curl` above. Any JSON with `overall_score` and
+   `"engines_total": 23` means it works.
+4. Call `POST /api/analyze` with `{"text": "..."}` (50 characters or more) or
+   `{"url": "..."}`. 200 is the report. 202 means queued: poll
+   `GET /api/queue/ticket/{ticket_id}` until it returns 200. 429 means the
+   queue is full: wait `retry_after` seconds and retry.
+5. Read `overall_score`: 45 is where the top 5% of human writing begins, 55
+   the top 2%, 80 the top 0.5%. Under about 80 words it is a weak signal, and
+   no detector is proof on its own.
+
+### As an MCP tool (Claude Code, Cursor, VS Code, Claude Desktop)
+
+The [MCP server](integrations/mcp/) gives agents three tools: `analyze_text`,
+`analyze_url` and `check_website_builder`. It calls the SlopTotal server on
+`http://localhost:8000`, so start that first. In Claude Code, with
+[uv](https://docs.astral.sh/uv/):
+
+```bash
+claude mcp add sloptotal -- uvx sloptotal-mcp
+```
+
+Or with Docker:
+
+```bash
+claude mcp add sloptotal -- docker run -i --rm --add-host=host.docker.internal:host-gateway ghcr.io/pablocaeg/sloptotal-mcp
+```
+
+It is on [PyPI](https://pypi.org/project/sloptotal-mcp/), on
+[ghcr.io](https://github.com/pablocaeg/sloptotal/pkgs/container/sloptotal-mcp)
+and in the [official MCP registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.pablocaeg%2Fsloptotal/versions/latest)
+as `io.github.pablocaeg/sloptotal`. A real call and reply, the limits and
+every client: [sloptotal.com/ai-detector-mcp](https://sloptotal.com/ai-detector-mcp/).
+
+[![SlopTotal MCP server](https://glama.ai/mcp/servers/pablocaeg/sloptotal/badges/score.svg)](https://glama.ai/mcp/servers/pablocaeg/sloptotal)
+
+Configuration for Claude Desktop, Cursor and VS Code is in
+[integrations/mcp](integrations/mcp/README.md). Setting
+`SLOPTOTAL_URL=https://api.sloptotal.com` uses the public instance instead of a
+local server; the text then leaves your machine.
+
+No key is needed. The OpenAPI schema is at `http://localhost:8000/openapi.json`.
+Ready-made clients for Python, Node, Go and Ruby are in [examples/](examples/)
+(see [API](#api)). Once the models are loaded, the log prints one line asking for a GitHub
+star; `SLOPTOTAL_QUIET=1` drops it. API responses never carry it.
 
 ## Features
 
-- **23 detection engines, one calibrated score.** DeBERTa and RoBERTa
+- **24 detection engines, one calibrated score.** DeBERTa and RoBERTa
   classifiers, Binoculars, Fast-DetectGPT, GLTR, perplexity and burstiness
   tests, and stock-phrase heuristics. Results stream in as each engine finishes.
 - **Text, URLs and documents.** Paste text, scan a web page (main content is
@@ -47,9 +158,9 @@ it publishes how accurate that is, failures included.
 - **Measured, not claimed.** Every accuracy number below comes with the corpus,
   the harness and the raw per-sample scores.
 - **Private by default.** Self-hosted, no third-party AI APIs, no tracking,
-  reports deleted after 30 days.
+  configurable report retention.
 - **CPU-only is fine.** Auto-detects your hardware; a GPU is optional. Loaded
-  models need about 8.3 GB of RAM (an estimate; see
+  models need about 9.6 GB of RAM (an estimate; see
   [docs/MODELS.md](docs/MODELS.md)).
 - **JSON API and a [Chrome extension](https://github.com/pablocaeg/sloptotal-extension)**
   that marks AI-looking results in Google Search and LinkedIn.
@@ -77,8 +188,8 @@ human writing begins, 55 the top 2%, 80 the top 0.5%. So "Likely AI" means
 fewer than 2 in 100 human texts score this high.
 
 **Other languages.** Spanish, French, German, Italian, Portuguese, Dutch,
-Polish, Russian and Japanese are supported (AUC 0.91 to 0.997); Arabic and
-Korean are experimental; Hindi, Turkish and Chinese are not reliable yet, and
+Polish, Russian, Japanese and Chinese are supported (AUC 0.91 to 0.998);
+Arabic and Korean are experimental; Hindi and Turkish are not reliable yet, and
 the report says so.
 
 **What does not work.** Essays by non-native English writers are still flagged
@@ -88,37 +199,6 @@ through a "humanizer" is caught about half the time. Source code is outside
 what these engines do. All of it, per source, per model and per engine, is in
 [the findings](tests/eval/slopbench/FINDINGS.md), including that the
 classifiers which top the RAID benchmark drop to AUC 0.75 on current models.
-
-## Quick start
-
-### Docker (fastest)
-
-```bash
-docker run -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
-```
-
-Open <http://localhost:8000>. The first scan downloads about 9 GB of models
-(see [docs/MODELS.md](docs/MODELS.md)) into the `sloptotal-models` volume, so
-later starts are quick. To build from source instead, run
-`docker compose -f docker/docker-compose.yml up`.
-
-### From source
-
-Requires **Python 3.10+** (macOS ships 3.9, which is too old).
-
-```bash
-git clone https://github.com/pablocaeg/sloptotal.git
-cd sloptotal
-python3.11 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-./scripts/start.sh    # or: uvicorn app.main:app --port 8000
-```
-
-Check that every engine loads and scores, end to end:
-
-```bash
-python scripts/smoke_test.py          # against http://localhost:8000
-```
 
 ## Site check: detect sites built with AI app builders
 
@@ -202,7 +282,7 @@ the standard library to analyse a text and print the overall score, the verdict
 and the five engines scoring highest:
 
 ```bash
-go run ./examples/go_client "Paste at least 50 characters of text here..." --base http://localhost:8000
+go run examples/go_client/main.go "Paste at least 50 characters of text here..." --base http://localhost:8000
 ```
 
 ## Detection Engines
@@ -222,6 +302,7 @@ Every engine links to its page on sloptotal.com, which carries its measured scor
 | [ChatGPT Detector](https://sloptotal.com/engines/chatgpt-detector/) | RoBERTa-base (125M) | 0.829 | ChatGPT-specific |
 | [Fakespot](https://sloptotal.com/engines/fakespot/) | RoBERTa-base (125M) | 0.999 | Accurate on modern text, but +0.533 bias on pre-1920 prose |
 | [OpenAI Detector](https://sloptotal.com/engines/openai-detector/) | RoBERTa-base (125M) | 0.771 | The 2019 GPT-2 detector; weaker on modern LLMs |
+| Chinese Detector | XLM-RoBERTa-base (278M) | 0.926 (Chinese) | Scores Chinese text only; ignored in other languages |
 
 ### Statistical Methods
 
@@ -261,9 +342,9 @@ explains each field in the JSON and how to regenerate it.
 1. **Weights from a fit, not by hand.** Each engine's score is turned into
    log-odds and weighted by the model, with weights kept non-negative. An engine
    earns weight only for what it adds once the others are known, so engines that
-   fail together do not count twice. In English, 8 of the 23 engines carry
+   fail together do not count twice. In English, 8 of the 24 engines carry
    weight (Structural, Desklib, Fakespot, SuperAnnotate, Formulaic, Readability,
-   Binoculars and Burstiness). The other 15 add nothing on top of them, and every
+   Binoculars and Burstiness). The other 16 add nothing on top of them, and every
    one is still shown in the report.
 2. **Bands set on human text.** The output is mapped so that 45 is where the top
    5% of human texts begin, 55 the top 2% and 80 the top 0.5%.
@@ -272,9 +353,9 @@ explains each field in the JSON and how to regenerate it.
    Scripts written without spaces (Chinese, Japanese, Thai and others) skip it.
 4. **Other languages.** A separate fit with a per-language offset, placed so 5%
    of human text scores above 45, and a support status: supported for German,
-   Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese and Russian;
-   experimental for Arabic and Korean; not yet reliable for Hindi, Turkish and
-   Chinese.
+   Spanish, French, Italian, Japanese, Dutch, Polish, Portuguese, Russian and
+   Chinese; experimental for Arabic and Korean; not yet reliable for Hindi and
+   Turkish.
 5. **Confidence from the score.** Low under 80 words, in a language that is not
    yet reliable, or between 35 and 65; medium in an experimental language or
    between 15 and 80; high otherwise.
@@ -295,7 +376,7 @@ can be overridden with environment variables; see [`.env.example`](.env.example)
 | Performance | 16 GB or more | 6+ cores | CUDA optional | Pool replicas, max throughput |
 
 Profiles change workers and replicas, not which engines run. Every profile loads
-all models: about 8.3 GB of RAM once loaded (an estimate) and about 9 GB on
+all models: about 9.6 GB of RAM once loaded (an estimate) and about 10 GB on
 disk. Per-engine memory and latency, measured on one machine, are in
 [docs/MODELS.md](docs/MODELS.md).
 
@@ -332,7 +413,7 @@ export SLOPTOTAL_POOL_TMR=2
 | Variable | Default | Purpose |
 |---|---|---|
 | `SLOPTOTAL_PROFILE` | auto | `lite`, `standard` or `performance` |
-| `SLOPTOTAL_RETENTION_DAYS` | `30` | Delete reports after N days (`0` keeps them) |
+| `SLOPTOTAL_RETENTION_DAYS` | `0` | Delete reports after N days (`0` keeps them indefinitely) |
 | `SLOPTOTAL_DIRECT_DAILY_LIMIT` | `0` (no limit) | Calls per client IP per UTC day that start an analysis from outside the first-party origins below; for a public instance |
 | `SLOPTOTAL_FIRST_PARTY_ORIGINS` | sloptotal.com, the extension, localhost | Regex of browser origins allowed by CORS and not counted by the daily limit |
 | `SLOPTOTAL_ALLOW_PRIVATE_URLS` | off | Let URL scans reach private or intranet hosts (blocked by default) |
@@ -343,6 +424,8 @@ export SLOPTOTAL_POOL_TMR=2
 | `SLOPTOTAL_CACHE_ENABLED` | `true` | Enable result caching (`true`, `1` or `yes`, case-insensitive) |
 | `SLOPTOTAL_DEVICE` | auto-detected | Override inference device with `cpu` or `cuda`; otherwise CUDA is used when available |
 | `SLOPTOTAL_RESERVED_CORES` | `2` | CPU cores reserved when calculating usable analyzer cores |
+| `SLOPTOTAL_FAST_RESERVED_CPUS` | `0` (off) | CPUs kept for fast mode (`SLOPTOTAL_WEB_FAST_ONNX`) so heavy analyses can never starve it: the last N CPUs the process may use (its cpuset) run only the fast ONNX model and its 6 checks, everything else runs on the rest at nice +5. Linux only; ignored when fewer than N+1 CPUs are available. Pair it with `docker run --cpuset-cpus` rather than `--cpus`, since a CPU quota is shared by all threads |
+| `SLOPTOTAL_FAST_QUEUE` | `64` | Fast-mode web scans waiting for a turn on the fast model before new ones get 429 (they wait in their own lane, never in full/short). Only real model failures count against fast mode: 3 in a row (load error, inference exception, one inference over 10 s) switch it off for 5 minutes |
 | `SLOPTOTAL_SHORT_LANE_WORDS` | `350` | Word-count threshold for the short-text lane |
 | `SLOPTOTAL_SHORT_WORKERS` | `4` | Short-text worker count |
 | `SLOPTOTAL_MAX_CONCURRENT_SHORT` | `2` | Concurrent short-text scan limit enforced by the queue manager |
@@ -351,7 +434,10 @@ export SLOPTOTAL_POOL_TMR=2
 | `SLOPTOTAL_POOL_E5` | `1` (see below) | E5 model pool replicas |
 | `SLOPTOTAL_POOL_FAKESPOT` | `1` (see below) | Fakespot model pool replicas |
 | `SLOPTOTAL_POOL_TMR` | `1` (see below) | TMR model pool replicas |
-| `HF_HOME` | `./models` | Where model weights are cached |
+| `SLOPTOTAL_QUIET` | off | `1`, `true` or `yes` drops the one-line GitHub star note from the startup log |
+| `SLOPTOTAL_WEB_FAST_ONNX` | off | `1`, `true` or `yes` enables the local ONNX fast mode (`SlopTotal Multilingual Fast` + 6 informational linguistic checks) for `fast=true` web scans and `/api/quick-score`; falls back cleanly if unavailable |
+| `SLOPTOTAL_FAST_ONNX_DIR` | unset | Local directory holding `calibration.json`, `tokenizer.json`, and `onnx/model.onnx` (or `onnx/model_int8.onnx`) for `SLOPTOTAL_WEB_FAST_ONNX=1` (never downloaded on demand inside requests) |
+| `HF_HOME` | `~/.cache/huggingface` (Docker image: `/app/models`) | Where model weights are cached |
 
 Startup profiles populate unset settings before the analyzer reads its fallback
 defaults. Explicit environment values take precedence. The lite profile sets
@@ -378,9 +464,12 @@ of the 26 passages from Austen, Melville, Kafka, Machiavelli and others is
 flagged. Pre-1920 prose is part of the evaluation precisely because naive
 detectors fail on it.
 
-**Is my text stored or shared?** It is processed on the server you run. Reports
-are kept for 30 days (configurable) so report links work, and nothing is sent
-to an outside service.
+**Is my text stored or shared?** It is processed on the server you run, and
+nothing is sent to an outside service. Reports are stored in the server's local
+SQLite database so report links keep working (set `SLOPTOTAL_RETENTION_DAYS` to
+auto-delete them after N days). On the public site at sloptotal.com, stored
+analyses are also used to evaluate and improve the detector; self-host if you
+want sensitive text to stay strictly on your own machine.
 
 **Can it detect AI-generated code?** No, and we do not claim it can: in testing
 the engines never flagged human code but never caught machine-written code
@@ -394,6 +483,9 @@ a different question.
 | `TypeError: unsupported operand type(s) for \|` at startup | Python 3.9 or older; use 3.10+ |
 | An engine reports `Model loading failed` | Check disk space and network for the first model download, then restart; `python scripts/smoke_test.py` shows which engine fails |
 | First scan is slow | Models are loading; later scans take seconds |
+| `no matching manifest for linux/arm64/v8` | An old local copy of the image from before arm64 builds; run `docker pull ghcr.io/pablocaeg/sloptotal` |
+| The container stops with exit code 137 | Out of memory; in Docker Desktop raise the memory limit to 12 GB (Settings, Resources) |
+| `port is already allocated` | Port 8000 is taken; run with `-p 8080:8000` and use <http://localhost:8080> |
 | A URL scan says "private network address" | Intended; set `SLOPTOTAL_ALLOW_PRIVATE_URLS=1` to scan intranet pages |
 
 ## Project layout
