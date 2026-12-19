@@ -1,4 +1,5 @@
 import io
+import sys
 
 import pytest
 from docx import Document
@@ -205,3 +206,43 @@ def test_docx_extracts_merged_cells_once_in_document_order(merge_end, expected_c
             "Paragraph after the merged table.",
         ]
     )
+
+
+def test_isolated_extraction_reads_pdf_and_docx():
+    from app.documents import extract_document_text_isolated
+
+    assert len(extract_document_text_isolated("a.docx", _docx(AI_TEXT))) >= 50
+    pdf_text = "This is a plain sentence written for the isolated PDF reader test case."
+    assert "isolated PDF" in extract_document_text_isolated("a.pdf", _pdf(pdf_text))
+
+
+def test_isolated_extraction_passes_errors_through():
+    from app.documents import extract_document_text_isolated
+
+    with pytest.raises(ValueError, match="Could not read that Word document"):
+        extract_document_text_isolated("broken.docx", b"not a zip at all")
+
+
+def test_isolated_extraction_times_out():
+    from app.documents import extract_document_text_isolated
+
+    with pytest.raises(ValueError, match="took too long"):
+        extract_document_text_isolated(
+            "slow.pdf",
+            b"%PDF-1.4",
+            timeout=1,
+            _command=[sys.executable, "-c", "import time; time.sleep(60)"],
+        )
+
+
+def test_docx_zip_bomb_is_rejected():
+    import zipfile
+
+    from app import documents
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", b"0" * (documents.MAX_DOCX_UNPACKED_BYTES + 1))
+    assert len(buf.getvalue()) < documents.MAX_UPLOAD_BYTES
+    with pytest.raises(ValueError, match="too large once unpacked"):
+        documents.extract_document_text("bomb.docx", buf.getvalue())
