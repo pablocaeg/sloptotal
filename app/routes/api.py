@@ -28,7 +28,7 @@ from app.database import (
     log_scan_sync,
     save_report_feedback,
 )
-from app.documents import MAX_UPLOAD_BYTES, extract_document_text
+from app.documents import MAX_UPLOAD_BYTES, extract_document_text_isolated
 from app.language import count_words
 from app.page_classifier import classify_page_type
 from app.schemas import (
@@ -531,7 +531,9 @@ async def api_extract(file: UploadFile = File(...)):  # noqa: B008
     """
     data = await file.read(MAX_UPLOAD_BYTES + 1)
     try:
-        text = await asyncio.to_thread(extract_document_text, file.filename, data)
+        text = await asyncio.to_thread(
+            extract_document_text_isolated, file.filename, data
+        )
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
     return {"text": text, "filename": file.filename, "word_count": count_words(text)}
