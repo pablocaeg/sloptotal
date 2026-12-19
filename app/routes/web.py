@@ -406,11 +406,27 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
 async def report_page(request: Request, report_id: str):
     templates = request.app.state.templates
     if not report_id or len(report_id) > 12 or not report_id.isalnum():
-        raise HTTPException(status_code=400, detail="Invalid report ID")
+        return templates.TemplateResponse(
+            request,
+            "not_found.html",
+            {
+                "title": "Invalid report link",
+                "message": "This report link is not valid. Check the address or start a new scan.",
+            },
+            status_code=400,
+        )
 
     report = await get_report(report_id)
     if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
+        return templates.TemplateResponse(
+            request,
+            "not_found.html",
+            {
+                "title": "Report not found",
+                "message": "This report does not exist or has expired. If this server deletes old reports, the retention window may have passed.",
+            },
+            status_code=404,
+        )
     engines = get_engine_list_rich()
     return templates.TemplateResponse(
         request,

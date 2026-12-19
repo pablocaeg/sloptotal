@@ -97,7 +97,24 @@ def test_form_rejects_short_text(client):
 
 
 def test_unknown_report_is_404(client):
-    assert client.get("/report/abc123").status_code == 404
+    r = client.get("/report/abc123")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("text/html")
+    assert "This report does not exist or has expired" in r.text
+
+
+def test_invalid_report_id_is_400(client):
+    r = client.get("/report/abc-123")
+    assert r.status_code == 400
+    assert r.headers["content-type"].startswith("text/html")
+    assert "not valid" in r.text
+
+
+def test_stream_of_unknown_report_stays_json_404(client):
+    r = client.get("/api/stream/abc123")
+    assert r.status_code == 404
+    assert r.headers["content-type"].startswith("application/json")
+    assert r.json()["detail"] == "Report not found"
 
 
 def test_health(client):
