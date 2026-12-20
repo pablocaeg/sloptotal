@@ -445,6 +445,10 @@ export SLOPTOTAL_POOL_TMR=2
 | `SLOPTOTAL_QUIET` | off | `1`, `true` or `yes` drops the one-line GitHub star note from the startup log |
 | `SLOPTOTAL_WEB_FAST_ONNX` | off | `1`, `true` or `yes` enables the local ONNX fast mode (`SlopTotal Multilingual Fast` + 6 informational linguistic checks) for `fast=true` web scans and `/api/quick-score`; falls back cleanly if unavailable |
 | `SLOPTOTAL_FAST_ONNX_DIR` | unset | Local directory holding `calibration.json`, `tokenizer.json`, and `onnx/model.onnx` (or `onnx/model_int8.onnx`) for `SLOPTOTAL_WEB_FAST_ONNX=1` (never downloaded on demand inside requests) |
+| `SLOPTOTAL_WEB_FAST_FIRST` | off | `1`, `true` or `yes` makes a web scan sent with `mode: "auto"` fast-first: the fast model's verdict at once, the cheaper engines filling the table in a background lane, the three large models on request. Needs `SLOPTOTAL_WEB_FAST_ONNX`. `/api/analyze` is not affected. See [docs/FAST_FIRST.md](docs/FAST_FIRST.md) |
+| `SLOPTOTAL_FAST_FIRST_FULL_LANGS` | `ar,de,hi,it,ko,nl,pl,tr` | Comma-separated language codes whose web default stays the full analysis even with `SLOPTOTAL_WEB_FAST_FIRST` on: the languages where fast-first measured clearly worse. An empty value drops the list |
+| `SLOPTOTAL_FAST_FIRST_UNSURE` | `24-55` | Fast scores (0-100, upper edge excluded) where the fast model is not relied on: a `mode: "auto"` scan that lands there gets the full analysis at once instead of on request. `off` turns it off |
+| `SLOPTOTAL_BACKGROUND_WORKERS` | `2` | Reports whose background engines run at the same time under `SLOPTOTAL_WEB_FAST_FIRST`, one thread each. `0` turns the background lane off: every engine past the instant checks waits for "run the full analysis" |
 | `HF_HOME` | `~/.cache/huggingface` (Docker image: `/app/models`) | Where model weights are cached |
 
 Startup profiles populate unset settings before the analyzer reads its fallback

@@ -98,6 +98,9 @@ _texts: dict[str, str] = {}
 _fast_reports: set[str] = set()
 FAST_TAG = f"{CALIBRATION_VERSION}+fast"
 FAST_ONNX_TAG = f"{CALIBRATION_VERSION}+fast_onnx"
+# A fast report whose remaining engines have since run (app/fast_first.py): it
+# carries the ensemble score, so a fast request is happy to reuse it.
+FAST_FIRST_FULL_TAG = f"{CALIBRATION_VERSION}+fast_first_full"
 FAST_ONNX_TIMEOUT_SECS = 10.0
 # Waiting for a turn on the model is queueing, not failure; only a wait this
 # long (an earlier inference stuck holding the model) counts as one.
@@ -440,7 +443,7 @@ async def run_fast_onnx_report(
     text_hash = compute_text_hash(text)
 
     if CACHE_ENABLED:
-        for tag in (CALIBRATION_VERSION, FAST_ONNX_TAG, FAST_TAG):
+        for tag in (CALIBRATION_VERSION, FAST_FIRST_FULL_TAG, FAST_ONNX_TAG, FAST_TAG):
             cached = await get_report_by_hash(text_hash, tag)
             if cached and is_cacheable_report(cached):
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")

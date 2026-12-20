@@ -64,6 +64,53 @@ FAST_ONNX_ENABLED = os.getenv("SLOPTOTAL_WEB_FAST_ONNX", "0").lower() in (
     "yes",
 )
 
+
+def _flag(name: str) -> bool:
+    return os.getenv(name, "0").strip().lower() in ("1", "true", "yes")
+
+
+# Fast-first analysis for the web (app/fast_first.py): a web scan that asks for
+# mode="auto" gets the fast model's verdict at once, the cheap engines fill
+# the table in a background lane, and the rest run on request. Off by
+# default: a home instance has no queue to cut, and the fast model is not part
+# of the default download. Needs SLOPTOTAL_WEB_FAST_ONNX. /api/analyze and
+# every other endpoint are not affected either way.
+FAST_FIRST_ENABLED = _flag("SLOPTOTAL_WEB_FAST_FIRST")
+# Languages (codes of app/language.py) whose web default stays the full
+# analysis: on Multilingual-14 fast-first left clearly more of their AI text
+# under 30 than the full analysis does, or (Hindi) neither separates it
+# (docs/FAST_FIRST.md, "Languages"). An empty value drops the list.
+FAST_FIRST_FULL_LANGS = frozenset(
+    code.strip().lower()
+    for code in os.getenv(
+        "SLOPTOTAL_FAST_FIRST_FULL_LANGS", "ar,de,hi,it,ko,nl,pl,tr"
+    ).split(",")
+    if code.strip()
+)
+
+
+def _score_range(raw: str) -> tuple[float, float] | None:
+    """ "24-55" -> (24.0, 55.0); "off" (or anything that is not a range) -> None."""
+    try:
+        low, high = (float(part) for part in raw.strip().split("-", 1))
+    except ValueError:
+        return None
+    return (low, high) if 0 <= low < high <= 100 else None
+
+
+# The fast model's scores where its verdict is not relied on: a scan left to
+# the server (mode="auto") whose fast score falls in [low, high) gets the full
+# analysis at once, through the normal queue, instead of waiting to be asked.
+# Measured on SlopBench and Multilingual-14 (docs/FAST_FIRST.md): from 55 up
+# the fast model is almost never looking at human text, under 24 rarely at AI
+# text the ensemble would flag, and about half of all AI text lands in between.
+# "off" turns this off.
+FAST_FIRST_UNSURE = _score_range(os.getenv("SLOPTOTAL_FAST_FIRST_UNSURE", "24-55"))
+# Reports whose background engines run at the same time (one thread each).
+# 0 turns the background lane off: everything past the instant checks waits for
+# "run the full analysis".
+BACKGROUND_WORKERS = max(0, int(os.getenv("SLOPTOTAL_BACKGROUND_WORKERS", "2")))
+
 # Verdict band boundaries, set from the measured score distributions rather than
 # round numbers. See tests/eval/FINDINGS.md (2026-07-25).
 #

@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import fast_first
 from app.analyzer import (
     FAST_QUEUE,
     _max_fast,
@@ -90,12 +91,14 @@ async def lifespan(app: FastAPI):
     )
     await queue_manager.start()
     app.state.queue_manager = queue_manager
+    fast_first.attach(queue_manager)
 
     log.info("SlopTotal started")
     yield
     log.info("Shutting down SlopTotal...")
     retention_task.cancel()
     await queue_manager.stop()
+    fast_first.shutdown()
     shutdown_analyzer()
     log.info("SlopTotal shutdown complete")
 

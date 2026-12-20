@@ -140,6 +140,11 @@ class WebAnalyzeRequest(BaseModel):
     # Half as many windows per classifier on long texts: faster, a little less
     # accurate on texts that change partway through. Off unless asked for.
     fast: bool = False
+    # Which analysis the web form asks for. "auto" leaves it to the server:
+    # fast-first (app/fast_first.py) where that is switched on and holds for
+    # the text's language, the full analysis otherwise. "full" and "fast" are
+    # explicit. Without it, `fast` decides, as before this field existed.
+    mode: Literal["auto", "full", "fast"] | None = None
     # Optional queued ticket + per-subscriber cancel token to cancel once a fast
     # jump succeeds (frees the heavy queue slot immediately while preserving the
     # spot if fast fails or another caller shares the ticket).
