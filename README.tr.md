@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: kendi donanımınızda 23 algılama motoru çalıştıran açık kaynaklı yapay zeka metin algılayıcısı" width="100%"></a>
+  <a href="https://sloptotal.com"><img src="docs/assets/banner.jpg" alt="SlopTotal: kendi donanımınızda 24 algılama motoru çalıştıran açık kaynaklı yapay zeka metin algılayıcısı" width="100%"></a>
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@
   <a href="https://sloptotal.com"><img src="https://img.shields.io/badge/live%20demo-sloptotal.com-b5282e" alt="Canlı demo"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <b>Türkçe</b></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <a href="README.pt-BR.md">Português</a> · <b>Türkçe</b></p>
 
 # SlopTotal
 
@@ -36,7 +36,7 @@ x86-64 makinede Docker, tek komut:
 docker run -d --name sloptotal -p 8000:8000 -v sloptotal-models:/app/models ghcr.io/pablocaeg/sloptotal
 ```
 
-İlk başlatma, `sloptotal-models` birimine yaklaşık 9 GB model indirir; böylece sonraki başlatmalar hızlı olur. Günlüklerde modellere yüklendiği yazana kadar bekleyin, ardından <http://localhost:8000> adresini açın:
+İlk başlatma, `sloptotal-models` birimine yaklaşık 10 GB model indirir; böylece sonraki başlatmalar hızlı olur. Günlüklerde modellere yüklendiği yazana kadar bekleyin, ardından <http://localhost:8000> adresini açın:
 
 ```bash
 until docker logs sloptotal 2>&1 | grep -q "Model preloading complete"; do sleep 10; done
@@ -50,9 +50,9 @@ curl -s -X POST http://localhost:8000/api/analyze \
   -d '{"text": "Artificial intelligence has fundamentally transformed the landscape of modern education, offering unprecedented opportunities for personalized learning. Moreover, it is important to note that these tools foster critical thinking and collaboration among students."}'
 ```
 
-Bir JSON raporu döndürür: `overall_score` (0-100), `overall_verdict` ve 23 `engine_results`. `curl -s http://localhost:8000/health` komutu `"status":"healthy"` döndürür.
+Bir JSON raporu döndürür: `overall_score` (0-100), `overall_verdict` ve 24 `engine_results`. `curl -s http://localhost:8000/health` komutu `"status":"healthy"` döndürür.
 
-**Gereksinimler.** Yaklaşık 12 GB RAM (yüklenen modeller yaklaşık 8,3 GB yer kaplar, tahmini bir değerdir; bkz. [docs/MODELS.md](docs/MODELS.md)) ve yaklaşık 9 GB disk alanı. GPU, hesap veya API anahtarı gerekmez. İmaj yalnızca `linux/amd64` için derlenmiştir: Apple Silicon veya diğer ARM makinelerde kaynaktan kurun.
+**Gereksinimler.** Yaklaşık 12 GB RAM (yüklenen modeller yaklaşık 9,6 GB yer kaplar, tahmini bir değerdir; bkz. [docs/MODELS.md](docs/MODELS.md)) ve yaklaşık 10 GB disk alanı. GPU, hesap veya API anahtarı gerekmez. Docker imajı hem `linux/amd64` hem de `linux/arm64` (Apple Silicon dahil) için derlenmiştir.
 
 **Kaynaktan kurulum** (Python 3.10 - 3.14; macOS ile gelen 3.9 çok eskidir):
 
@@ -66,7 +66,7 @@ pip install -r requirements.txt
 ```
 
 `HF_HOME` ayarlanmadıkça modeller `~/.cache/huggingface` dizinine gider.
-Ardından `python scripts/smoke_test.py` her rotayı ve tüm 23 motoru kontrol eder.
+Ardından `python scripts/smoke_test.py` her rotayı ve tüm 24 motoru kontrol eder.
 İmajı kendiniz derlemek için: `docker compose -f docker/docker-compose.yml up -d`.
 
 Docker imajı yalnızca CPU'lu PyTorch kullanır; NVIDIA GPU için kaynaktan kurun ve [Yapılandırma](#yapılandırma) bölümünü izleyin. Çevrimdışı kullanım, güncellemeler ve yaygın sorunlar [kendi kendine barındırma kılavuzunda](https://sloptotal.com/self-host/) ([Markdown](https://sloptotal.com/self-host.md)) yer alır.
@@ -76,8 +76,8 @@ Docker imajı yalnızca CPU'lu PyTorch kullanır; NVIDIA GPU için kaynaktan kur
 SlopTotal'ı bir kullanıcı için kurarken veya bir araç olarak çağırırken:
 
 1. `docker --version` ve `uname -m`. `x86_64` üzerinde Docker varsa yukarıdaki Docker komutunu kullanın. Aksi halde veya Docker yoksa kaynaktan kurun.
-2. Başlatın, ardından günlükte `Model preloading complete` mesajını bekleyin (yukarıdaki döngü). İlk başlatma dakikalar sürer: yaklaşık 9 GB indirir.
-3. Yukarıdaki `curl` ile kontrol edin. `overall_score` ve `"engines_total": 23` içeren herhangi bir JSON çalıştığı anlamına gelir.
+2. Başlatın, ardından günlükte `Model preloading complete` mesajını bekleyin (yukarıdaki döngü). İlk başlatma dakikalar sürer: yaklaşık 10 GB indirir.
+3. Yukarıdaki `curl` ile kontrol edin. `overall_score` ve `"engines_total": 24` içeren herhangi bir JSON çalıştığı anlamına gelir.
 4. `POST /api/analyze` uç noktasını `{"text": "..."}` (50 karakter veya daha fazla) ya da `{"url": "..."}` ile çağırın. 200 rapor döndürür. 202 kuyruğa alındığı anlamına gelir: 200 dönene kadar `GET /api/queue/ticket/{ticket_id}` adresini yoklayın. 429 kuyruğun dolu olduğu anlamına gelir: `retry_after` saniye bekleyip yeniden deneyin.
 5. `overall_score` değerini okuyun: 45 insan yazımının en üst %5'inin başladığı yerdir, 55 en üst %2, 80 en üst %0,5'tir. Yaklaşık 80 kelimenin altında zayıf bir sinyaldir ve hiçbir algılayıcı tek başına kanıt değildir.
 
@@ -86,13 +86,13 @@ Python, Node, Go ve Ruby için hazır istemciler [examples/](examples/) içinded
 
 ## Özellikler
 
-- **23 algılama motoru, tek kalibre edilmiş puan.** DeBERTa ve RoBERTa sınıflandırıcıları, Binoculars, Fast-DetectGPT, GLTR, şaşkınlık (perplexity) ve patlama (burstiness) testleri ile kalıp ifade buluşsal yöntemleri. Sonuçlar her motor bitirdikçe akış halinde gelir.
+- **24 algılama motoru, tek kalibre edilmiş puan.** DeBERTa ve RoBERTa sınıflandırıcıları, Binoculars, Fast-DetectGPT, GLTR, şaşkınlık (perplexity) ve patlama (burstiness) testleri ile kalıp ifade buluşsal yöntemleri. Sonuçlar her motor bitirdikçe akış halinde gelir.
 - **Metin, URL'ler ve belgeler.** Metin yapıştırın, bir web sayfasını tarayın (ana içerik otomatik olarak çıkarılır) veya `.pdf`, `.docx`, `.txt` ya da `.md` yükleyin.
 - **Site kontrolü: bu web sitesi vibe-coded mı?** Lovable, v0, Bolt, Base44, Replit, Same ve Emergent'in dağıttıkları sitelerde bıraktığı parmak izlerini bulur ve her biri için kanıtları gösterir. [Nasıl çalışır](#site-kontrolü-yapay-zeka-uygulama-oluşturucularıyla-yapılan-siteleri-algılama)
 - **API üzerinden paragraf bazlı ısı haritası**, hangi bölümlerin yapay zeka gibi okunduğunu görmek için.
 - **İddia edilmedi, ölçüldü.** Aşağıdaki her doğruluk sayısı derlem, değerlendirme düzeneği ve ham örnek bazlı puanlarla birlikte gelir.
 - **Varsayılan olarak gizli.** Kendi sunucunuzda barındırılır, üçüncü taraf yapay zeka API'si yoktur, izleme yoktur, raporlar 30 gün sonra silinir.
-- **Yalnızca CPU yeterlidir.** Donanımınızı otomatik algılar; GPU isteğe bağlıdır. Yüklenen modeller yaklaşık 8,3 GB RAM gerektirir (tahmini değer; bkz. [docs/MODELS.md](docs/MODELS.md)).
+- **Yalnızca CPU yeterlidir.** Donanımınızı otomatik algılar; GPU isteğe bağlıdır. Yüklenen modeller yaklaşık 9,6 GB RAM gerektirir (tahmini değer; bkz. [docs/MODELS.md](docs/MODELS.md)).
 - Google Arama ve LinkedIn'de yapay zeka görünümlü sonuçları işaretleyen **JSON API ve [Chrome eklentisi](https://github.com/pablocaeg/sloptotal-extension)**.
 
 ## Ölçülen doğruluk
@@ -109,7 +109,7 @@ Python, Node, Go ve Ruby için hazır istemciler [examples/](examples/) içinded
 
 Puan bantları bu insan metinlerine göre sabitlenmiştir: 45 insan yazımının en üst %5'inin başladığı yerdir, 55 en üst %2, 80 en üst %0,5'tir. Dolayısıyla "Muhtemelen YZ", 100 insan metninden 2'sinden azının bu kadar yüksek puan aldığı anlamına gelir.
 
-**Diğer diller.** İspanyolca, Fransızca, Almanca, İtalyanca, Portekizce, Felemenkçe, Lehçe, Rusça ve Japonca desteklenir (AUC 0.91 ile 0.997 arası); Arapça ve Korece deneyseldir; Hintçe, Türkçe ve Çince henüz güvenilir değildir ve rapor bunu belirtir.
+**Diğer diller.** İspanyolca, Fransızca, Almanca, İtalyanca, Portekizce, Felemenkçe, Lehçe, Rusça, Japonca ve Çince desteklenir (AUC 0.91 ile 0.997 arası); Arapça ve Korece deneyseldir; Hintçe ve Türkçe henüz güvenilir değildir ve rapor bunu belirtir.
 
 **Ne işe yaramaz.** Ana dili İngilizce olmayan yazarların makaleleri hala ana dili İngilizce olanlardan daha fazla işaretlenmektedir (88 ABD okul makalesinin hiçbirine karşılık TOEFL makalelerinin %15'i Muhtemelen YZ olarak adlandırılmıştır). Yaklaşık 80 kelimenin altında puan zayıf bir sinyaldir. Bir "insanlaştırıcı"dan (humanizer) geçirilen yapay zeka metni yaklaşık yarı yarıya yakalanır. Kaynak kodu bu motorların kapsamı dışındadır. Kaynak, model ve motor bazında tüm veriler, RAID kıyaslamasında zirvede yer alan sınıflandırıcıların güncel modellerde AUC 0.75'e düştüğü bulgusu dahil olmak üzere [bulgularda](tests/eval/slopbench/FINDINGS.md) yer almaktadır.
 
@@ -142,7 +142,7 @@ curl -X POST http://localhost:8000/api/scan/site \
 
 | Uç nokta | Yöntem | Ne yapar | Tipik gecikme (CPU) |
 |---|---|---|---|
-| `/api/analyze` | POST | `text` veya `url` için tam 23 motorlu rapor | 2-8 s |
+| `/api/analyze` | POST | `text` veya `url` için tam 24 motorlu rapor | 2-8 s |
 | `/api/quick-score` | POST | 4 sınıflandırıcı artı buluşsal yöntemler | 0.1-0.5 s |
 | `/api/paragraph-score` | POST | Paragraf başına puan (ısı haritası) | 1-3 s |
 | `/api/scan/site` | POST | Yapay zeka uygulama oluşturucu parmak izleri artı metin puanı | 1-3 s |
@@ -228,7 +228,7 @@ Dilbilimsel buluşsal yöntemler tek başlarına zayıftır. Sinir ağı sınıf
 
 Genel puan, [SlopBench](tests/eval/slopbench/) üzerine uydurulmuş (fitted) motor puanları üzerinden çalışan bir lojistik modeldir. Uydurulan parametreler [app/calibration.json](app/calibration.json) dosyasındadır ve uydurma raporundaki ([tests/eval/slopbench/FINDINGS.md](tests/eval/slopbench/FINDINGS.md)) her sayı, modelin hiç görmediği yazı türlerinde ölçülmüştür. [docs/CALIBRATION.md](docs/CALIBRATION.md) JSON içindeki her alanı ve bunun nasıl yeniden oluşturulacağını açıklar.
 
-1. **Elle değil, uydurmadan gelen ağırlıklar.** Her motorun puanı log-odds'a dönüştürülür ve model tarafından ağırlıklar negatif olmayacak şekilde ağırlıklandırılır. Bir motor yalnızca diğerleri bilindikten sonra eklediği değer kadar ağırlık kazanır; böylece birlikte başarısız olan motorlar iki kez sayılmaz. İngilizcede 23 motordan 8'i ağırlık taşır (Structural, Desklib, Fakespot, SuperAnnotate, Formulaic, Readability, Binoculars ve Burstiness). Diğer 15'i bunların üzerine hiçbir şey eklemez ve yine de her biri raporda gösterilir.
+1. **Elle değil, uydurmadan gelen ağırlıklar.** Her motorun puanı log-odds'a dönüştürülür ve model tarafından ağırlıklar negatif olmayacak şekilde ağırlıklandırılır. Bir motor yalnızca diğerleri bilindikten sonra eklediği değer kadar ağırlık kazanır; böylece birlikte başarısız olan motorlar iki kez sayılmaz. İngilizcede 24 motordan 8'i ağırlık taşır (Structural, Desklib, Fakespot, SuperAnnotate, Formulaic, Readability, Binoculars ve Burstiness). Diğer 16'sı bunların üzerine hiçbir şey eklemez ve yine de her biri raporda gösterilir.
 2. **İnsan metnine göre belirlenen bantlar.** Çıktı, 45 insan metinlerinin en üst %5'inin başladığı yer, 55 en üst %2 ve 80 en üst %0,5 olacak şekilde eşlenir.
 3. **Kısa metinler geri tutulur.** Kısa İngilizce metinler `words / (words + 5)` ile nötr bir puana doğru çekilir; diğer diller uydurulmuş bir kısa metin terimi kullanır. Boşluksuz yazılan alfabeler (Çince, Japonca, Tayca ve diğerleri) bunu atlar.
 4. **Diğer diller.** İnsan metinlerinin %5'inin 45'in üzerinde puan alacağı şekilde yerleştirilmiş dil başına kaydırmalı (offset) ayrı bir uydurma ve bir destek durumu: Almanca, İspanyolca, Fransızca, İtalyanca, Japonca, Felemenkçe, Lehçe, Portekizce ve Rusça için desteklenir; Arapça ve Korece için deneyseldir; Hintçe, Türkçe ve Çince için henüz güvenilir değildir.
@@ -246,7 +246,7 @@ SlopTotal başlangıçta CPU, RAM ve GPU'yu algılar ve bir profil seçer. Her �
 | Standard | 8 GB veya daha fazla | 4 çekirdek | Yok | Çoğu dizüstü bilgisayar için varsayılan |
 | Performance | 16 GB veya daha fazla | 6+ çekirdek | CUDA isteğe bağlı | Havuz kopyaları, maksimum verim |
 
-Profiller hangi motorların çalışacağını değil, işçileri ve kopyaları değiştirir. Her profil tüm modelleri yükler: yüklendikten sonra yaklaşık 8,3 GB RAM (tahmini) ve diskte yaklaşık 9 GB. Tek bir makinede ölçülen motor başına bellek ve gecikme [docs/MODELS.md](docs/MODELS.md) içindedir.
+Profiller hangi motorların çalışacağını değil, işçileri ve kopyaları değiştirir. Her profil tüm modelleri yükler: yüklendikten sonra yaklaşık 9,6 GB RAM (tahmini) ve diskte yaklaşık 10 GB. Tek bir makinede ölçülen motor başına bellek ve gecikme [docs/MODELS.md](docs/MODELS.md) içindedir.
 
 **NVIDIA GPU:** `requirements.txt` yalnızca CPU'lu torch paketini kurar. Modelleri GPU üzerinde çalıştırmak için bunu aynı torch sürümünün CUDA derlemesiyle değiştirin (sürümü koruyun: torch'u yükseltmek puanları değiştirebilir):
 

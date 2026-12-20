@@ -12,7 +12,7 @@
   <a href="https://sloptotal.com"><img src="https://img.shields.io/badge/demo-sloptotal.com-b5282e" alt="Demonstração online"></a>
 </p>
 
-<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <b>Português</b></p>
+<p align="center"><a href="README.md">English</a> · <a href="README.zh-CN.md">简体中文</a> · <a href="README.ru.md">Русский</a> · <a href="README.es.md">Español</a> · <b>Português</b> · <a href="README.tr.md">Türkçe</a></p>
 
 # SlopTotal
 
