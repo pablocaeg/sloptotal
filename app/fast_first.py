@@ -13,9 +13,9 @@ scan that asks for mode="auto" therefore runs in three steps on one report:
 3. **The full analysis.** The three large models and the other classifiers run
    through the same queue as any full analysis, either when the visitor asks
    or, by itself and instead of step 2, when the fast score is one the fast
-   model is not relied on for (`unsure`). When they are all in, the headline
-   becomes the calibrated ensemble score, exactly the score a full analysis of
-   the same text gives.
+   model is not relied on for (`unsure`) and the report page is still open.
+   When they are all in, the headline becomes the calibrated ensemble score,
+   exactly the score a full analysis of the same text gives.
 
 Every row of the table is what an engine produced on this text, or a state:
 running, queued, on request, not available (the engine cannot score this
@@ -111,6 +111,21 @@ BACKGROUND_MAX_WAITING = 40
 # this long stops after the engine it is on. It picks up where it left off if
 # the page comes back (a phone that was locked, a tab that was asleep).
 WATCH_TIMEOUT = 20.0
+# The full analysis the server starts by itself for an unsure fast score is
+# also for someone who is looking. It is asked for by the first progress poll
+# of the report page that comes this long after the verdict, not by the scan
+# itself: a script that sends one text after another and reads only the fast
+# score then leaves nothing in the lane (one such visitor queued 40 full
+# analyses in a quarter of an hour, half an hour of waiting for everyone else).
+FULL_AFTER = 3.0
+# And when its turn in the lane comes, it runs only if the page has asked
+# within this long; otherwise the slot goes to the next one, and the page gets
+# its analysis if it comes back. Longer than WATCH_TIMEOUT because the wait can
+# be minutes and a browser lets a tab in the background ask once a minute.
+FULL_WATCH_TIMEOUT = 75.0
+# Unsure reports that may wait for their page; past this the oldest is dropped
+# and offers the full analysis on request.
+FULL_PENDING_MAX = 5000
 # The longest a full analysis keeps its report "running" and its lane's slot:
 # the limit analyzer.wait_until_done gives any full analysis.
 FULL_MAX_SECS = 900.0
@@ -220,6 +235,9 @@ _starting: dict[str, asyncio.Future] = {}  # text hash -> its fast report being 
 _waiting = 0  # reports waiting for the background lane
 _watched: dict[str, float] = {}  # report_id -> when its page last asked (monotonic)
 _paused: set[str] = set()  # background runs stopped because nobody was looking
+# Unsure reports whose full analysis starts when the page asks again:
+# report_id -> (since when, the queue manager to send it through)
+_pending_full: dict[str, tuple[float, object]] = {}
 _slots: asyncio.Semaphore | None = None
 _queue_manager = None
 
@@ -277,6 +295,7 @@ def reset_state() -> None:
     _starting.clear()
     _watched.clear()
     _paused.clear()
+    _pending_full.clear()
     _slots = None
     _waiting = 0
 
@@ -295,19 +314,55 @@ def _release(job: _Job) -> None:
         _watched.pop(job.report_id, None)
 
 
-def _unwatched(report_id: str) -> bool:
-    return time.monotonic() - _watched.get(report_id, 0.0) > WATCH_TIMEOUT
+def _unwatched(report_id: str, timeout: float | None = None) -> bool:
+    if timeout is None:
+        timeout = WATCH_TIMEOUT
+    return time.monotonic() - _watched.get(report_id, 0.0) > timeout
 
 
 async def watching(report_id: str) -> None:
     """The report page has just asked how this report is doing. Keeps its
-    background engines going, and restarts them if they had stopped because
-    nobody was looking."""
+    background engines going, restarts them if they had stopped because nobody
+    was looking, and starts the full analysis an unsure report waits for."""
     if report_id in _jobs:
         _watched[report_id] = time.monotonic()
+    elif report_id in _pending_full:
+        await _full_for_the_page(report_id)
     elif report_id in _paused:
         _paused.discard(report_id)
         await schedule_background(report_id)
+
+
+def _wait_for_the_page(
+    report_id: str, queue_manager, since: float | None = None
+) -> None:
+    """Leave an unsure report's full analysis to the page's next poll that
+    comes FULL_AFTER after `since` (now, unless given)."""
+    _pending_full.pop(report_id, None)
+    while len(_pending_full) >= FULL_PENDING_MAX:
+        del _pending_full[next(iter(_pending_full))]
+    _pending_full[report_id] = (
+        time.monotonic() if since is None else since,
+        queue_manager,
+    )
+
+
+async def _full_for_the_page(report_id: str) -> None:
+    """The page of an unsure report asked again: once it has been open for
+    FULL_AFTER, its full analysis goes to the lane, or, when the lane does not
+    take it, the background engines run instead."""
+    since, queue_manager = _pending_full[report_id]
+    if time.monotonic() - since < FULL_AFTER:
+        return
+    del _pending_full[report_id]
+    try:
+        out = await request_full(report_id, queue_manager, watched_only=True)
+        if out["status"] != "error":
+            return
+        log.info(f"Full analysis of {report_id} not accepted: {out.get('error')}")
+    except Exception as e:
+        log.warning(f"Full analysis of {report_id} could not start: {e}")
+    await schedule_background(report_id)
 
 
 def _keep(task: asyncio.Task) -> None:
@@ -452,18 +507,15 @@ async def start(report_id: str, queue_manager=None, explicit: bool = False) -> N
     (not `explicit`) and the fast score is one the fast model is unsure about,
     the full analysis instead, through the queue like any other: the visitor
     then waits for the ensemble score, as before fast-first, with the rows the
-    fast pass already produced on screen."""
+    fast pass already produced on screen. It is the report page that sets it
+    off, by still asking for progress FULL_AFTER later (`watching`); a scan
+    whose report nobody opens starts nothing."""
     state = await get_report_engines(report_id)
     if state is None or not is_fast_headline(state["calibration"]):
         return
     if not explicit and unsure(_fast_score(state["engines"])):
-        try:
-            out = await request_full(report_id, queue_manager)
-            if out["status"] != "error":
-                return
-            log.info(f"Full analysis of {report_id} not accepted: {out.get('error')}")
-        except Exception as e:
-            log.warning(f"Full analysis of {report_id} could not start: {e}")
+        _wait_for_the_page(report_id, queue_manager)
+        return
     await schedule_background(report_id)
 
 
@@ -571,9 +623,15 @@ async def _run_background(job: _Job, keys: list[str]) -> None:
         _release(job)
 
 
-async def request_full(report_id: str, queue_manager=None) -> dict:
+async def request_full(
+    report_id: str, queue_manager=None, watched_only: bool = False
+) -> dict:
     """Run every engine a fast-first report still lacks, through the full or
     short lane's queue like any full analysis.
+
+    `watched_only` is for the analysis nobody asked for (an unsure score): if
+    its turn in the lane comes after the report page stopped asking
+    (FULL_WATCH_TIMEOUT), it does not run and is left for the page's return.
 
     Returns {"status": "complete"} when there is nothing left to run,
     {"status": "running"} once the engines have started, {"status": "queued",
@@ -597,8 +655,17 @@ async def request_full(report_id: str, queue_manager=None) -> dict:
 
     lane = lane_for(text)
     job.full_state = "queued"
+    # Whoever asks is there now; an analysis asked for supersedes one that
+    # was waiting for the page.
+    _watched[report_id] = time.monotonic()
+    _pending_full.pop(report_id, None)
 
     async def _execute(_payload) -> dict:
+        if watched_only and _unwatched(report_id, FULL_WATCH_TIMEOUT):
+            log.info(f"Full analysis of {report_id} skipped: nobody watching")
+            _give_up_full(job)
+            _wait_for_the_page(report_id, queue_manager, since=0.0)
+            return {"report_id": report_id}
         try:
             hold = await _start_full(job, lane)
         except Exception:
@@ -799,6 +866,8 @@ async def view(report: AnalysisReport) -> dict | None:
     text = report.text_excerpt
     lang = detect_language(text)
     job = _jobs.get(report.id)
+    # An unsure report whose full analysis starts with the page's next polls.
+    pending = report.id in _pending_full and is_fast_headline(state["calibration"])
     states: dict[str, str] = {}
     for key, _engine in _engines:
         if key in rows:
@@ -809,7 +878,9 @@ async def view(report: AnalysisReport) -> dict | None:
             states[key] = "unavailable"
         elif job and key in job.running:
             states[key] = "running"
-        elif job and (key in job.background or key in job.full or job.full_state):
+        elif pending or (
+            job and (key in job.background or key in job.full or job.full_state)
+        ):
             # Also every missing engine of a full analysis that waits for a
             # slot in its lane: it will run without being asked again.
             states[key] = "queued"
@@ -823,6 +894,8 @@ async def view(report: AnalysisReport) -> dict | None:
         full = "done"
     elif job and job.full_state:
         full = job.full_state
+    elif pending:
+        full = "queued"
     else:
         full = "available"
     fast_score = _fast_score(rows)

@@ -322,6 +322,21 @@ def test_an_unsure_fast_score_gets_the_full_analysis(
         assert before["unsure"] is (zone is not None and 20 <= fast * 100 < 55)
         await ff.start(report_id, explicit=explicit)
         await _settle()
+        if full:
+            # The scan itself starts nothing: the analysis is for someone who
+            # is reading the report, and waits for the page to ask.
+            assert ran == []
+            waiting = await ff.view(await get_report(report_id))
+            assert waiting["full"] == "queued" and waiting["unsure"] is True
+            assert waiting["states"]["classifier_desklib"] == "queued"
+            # A poll right after the verdict is too early (a script reads the
+            # fast score once and leaves); a page still open later sets it off.
+            await api_web_report_progress(report_id)
+            await _settle()
+            assert ran == []
+            monkeypatch.setattr(ff, "FULL_AFTER", 0.0)
+            await api_web_report_progress(report_id)
+            await _settle()
         report = await get_report(report_id)
         state = await ff.view(report)
         if full:
@@ -334,6 +349,90 @@ def test_an_unsure_fast_score_gets_the_full_analysis(
             assert report.overall_score == round(fast * 100, 1)
 
     asyncio.run(run())
+
+
+def test_scans_whose_report_nobody_opens_leave_nothing_in_the_lane(ran, monkeypatch):
+    monkeypatch.setattr(ff, "FAST_FIRST_UNSURE", (20.0, 55.0))
+
+    async def run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        try:
+            lane = ff.lane_for(ENGLISH)
+            # One text after another, each read once, straight after the verdict.
+            for _ in range(5):
+                report_id = await _fast_report(fast=0.27)
+                await ff.start(report_id, qm)
+                await api_web_report_progress(report_id)
+            await _settle()
+            assert ran == []
+            assert qm.queue_status()[lane]["queued"] == 0
+            assert qm.queue_status()[lane]["active"] == 0
+            # The visitor's own request does not wait for anything.
+            assert (await ff.request_full(report_id, qm))["status"] == "running"
+            assert report_id not in ff._pending_full
+            await _settle()
+            state = await ff.view(await get_report(report_id))
+            assert state["headline"] == "ensemble"
+        finally:
+            await qm.stop()
+
+    asyncio.run(run())
+
+
+def test_unsure_full_analysis_whose_page_left_gives_up_its_turn(ran, monkeypatch):
+    monkeypatch.setattr(ff, "FAST_FIRST_UNSURE", (20.0, 55.0))
+    monkeypatch.setattr(ff, "FULL_AFTER", 0.0)
+
+    async def run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        gate = asyncio.Event()
+        try:
+            lane = ff.lane_for(ENGLISH)
+
+            async def blocker(_payload):
+                return {"_hold": gate.wait()}
+
+            assert (await qm.submit(lane, {}, "blocker", blocker))["status"] == (
+                "completed"
+            )
+            gone = await _fast_report(fast=0.27)
+            stays = await _fast_report(fast=0.27)
+            for report_id in (gone, stays):
+                await ff.start(report_id, qm)
+                progress = await api_web_report_progress(report_id)
+                assert progress["staged"]["full"] == "queued"
+            assert ran == []
+            # The first page stopped asking long ago when its turn comes.
+            ff._watched[gone] -= ff.FULL_WATCH_TIMEOUT + 1
+            gate.set()
+            for _ in range(200):
+                await asyncio.sleep(0.02)
+                if not ff._jobs:
+                    break
+            assert (await ff.view(await get_report(stays)))["headline"] == "ensemble"
+            left = await ff.view(await get_report(gone))
+            assert left["headline"] == "fast" and gone in ff._pending_full
+            assert qm.queue_status()[lane]["active"] == 0
+            ran.clear()
+            # It comes back: the analysis starts with its first poll.
+            await api_web_report_progress(gone)
+            await _settle()
+            assert (await ff.view(await get_report(gone)))["headline"] == "ensemble"
+            assert ff.LARGE_ENGINES <= set(ran)
+        finally:
+            gate.set()
+            await qm.stop()
+
+    asyncio.run(run())
+
+
+def test_reports_waiting_for_their_page_are_bounded(monkeypatch):
+    monkeypatch.setattr(ff, "FULL_PENDING_MAX", 3)
+    for i in range(5):
+        ff._wait_for_the_page(f"report{i}", None)
+    assert list(ff._pending_full) == ["report2", "report3", "report4"]
 
 
 def test_an_engine_that_breaks_is_an_error_row_not_a_score(monkeypatch):
