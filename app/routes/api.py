@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse
 
+from app import fast_first
 from app.analyzer import (
     _analyze_text_inner,
     _blend_fakespot_structural,
@@ -623,7 +624,13 @@ async def api_report(report_id: str):
     report = await get_report(report_id)
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
-    return report.model_dump()
+    data = report.model_dump()
+    # Only a report built fast-first (app/fast_first.py) has this key: which
+    # score it shows and the state of each engine that has no score yet.
+    staged = await fast_first.view(report)
+    if staged is not None:
+        data["staged"] = staged
+    return data
 
 
 @router.post(

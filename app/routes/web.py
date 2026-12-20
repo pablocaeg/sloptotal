@@ -6,8 +6,10 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from starlette.responses import StreamingResponse
 
+from app import fast_first
 from app.analyzer import (
     FAST_ONNX_TAG,
+    fit_to_limit,
     get_engine_list,
     get_engine_list_rich,
     get_report,
@@ -24,6 +26,7 @@ from app.config import (
     SCORE_LOW_RISK,
     SCORE_SUSPICIOUS,
 )
+from app.database import get_report_engines
 from app.engines.classifier_sloptotal_fast import (
     FAST_MAX_TOKENS,
     is_fast_onnx_available,
@@ -84,8 +87,12 @@ def _index(request: Request, error: str = ""):
     )
 
 
-def _report_notes(report) -> list[str]:
-    """Caveats shown above the breakdown: how far to trust this score."""
+def _report_notes(report, tag: str | None = None) -> list[str]:
+    """Caveats shown above the breakdown: how far to trust this score.
+
+    `tag` is the report's calibration tag when the caller has it: a fast-first
+    report whose full analysis has run still lists the fast model, but its
+    score is the ensemble's and the fast-mode caveats no longer apply."""
     notes = []
     if report.language_support == "unsupported":
         notes.append(
@@ -111,7 +118,13 @@ def _report_notes(report) -> list[str]:
         ),
         None,
     )
-    if fast_entry is not None or getattr(report, "calibration", None) == FAST_ONNX_TAG:
+    fast_headline = (
+        fast_first.is_fast_headline(tag)
+        if tag is not None
+        else fast_entry is not None
+        or getattr(report, "calibration", None) == FAST_ONNX_TAG
+    )
+    if fast_headline:
         notes.append(
             "Fast mode: the headline score comes solely from the fast multilingual model (0.985 EN / 0.944 14-language AUC); the 6 linguistic checks below are informational only and do not count toward the score."
         )
@@ -192,6 +205,44 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                 status_code=400,
             )
 
+        # Which analysis this request gets. mode="auto" (the site's default)
+        # is fast-first where the server has it switched on and it holds for
+        # the text's language, else the full analysis. mode="fast" is the
+        # visitor's own choice: fast-first whatever the language. Without a
+        # mode, the `fast` flag decides, as it always has.
+        fast_first_scan = req.mode in ("auto", "fast") and fast_first.wanted(
+            fit_to_limit(content), explicit=req.mode == "fast"
+        )
+        want_fast = fast_first_scan or (
+            req.fast if req.mode is None else req.mode == "fast"
+        )
+        # The half-window fast mode of the standard lanes is only ever a
+        # fallback for an explicit fast request, never for "auto".
+        standard_fast = want_fast and req.mode != "auto"
+
+        def _answer(body: dict, mode: str | None = None) -> dict:
+            """Say which analysis was started, to callers that sent a mode."""
+            if req.mode is None:
+                return body
+            if mode is None:
+                mode = (
+                    "fast_first" if fast_first_scan else "fast" if want_fast else "full"
+                )
+            return {**body, "mode": mode}
+
+        async def _fast_report(text_val: str, stype: str, src: str):
+            if fast_first_scan:
+                return await fast_first.fast_report(text_val, stype, src)
+            return await run_fast_onnx_report(text_val, source_type=stype, source=src)
+
+        async def _fast_answer(report_id: str) -> dict:
+            """A fast-first scan may be served a finished full analysis from
+            the cache: say so, the page then has nothing to wait for."""
+            body = {"status": "started", "report_id": report_id}
+            if not fast_first_scan:
+                return _answer(body)
+            return _answer(body, await fast_first.mode_of(report_id))
+
         async def _execute_standard(payload):
             rid, cached = await start_analysis(
                 payload["text"],
@@ -232,28 +283,34 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
         # ticket, 429 when full), never in full/short; only a real model failure
         # falls back there. When a queued caller jumps from full/short to fast,
         # cancel their old ticket once fast accepts the job.
-        if req.fast and FAST_ONNX_ENABLED and is_fast_onnx_available():
+        if want_fast and FAST_ONNX_ENABLED and is_fast_onnx_available():
             if not queue_manager:
-                fast_out = await run_fast_onnx_report(
-                    content, source_type=source_type, source=source
-                )
+                fast_out = await _fast_report(content, source_type, source)
                 if fast_out is not None:
-                    return {"status": "started", "report_id": fast_out[0]}
+                    if fast_first_scan:
+                        await fast_first.start(fast_out[0], explicit=req.mode == "fast")
+                    return await _fast_answer(fast_out[0])
             else:
                 from app.cache import compute_text_hash
 
                 base_hash = compute_text_hash(content)
-                fast_hash = base_hash + ":fast_onnx"
+                # A fast-first scan also starts the background engines, so it
+                # never shares a ticket with a plain fast one.
+                fast_hash = base_hash + (
+                    ":fast_first" if fast_first_scan else ":fast_onnx"
+                )
                 did_cancel_in_exec = False
 
                 async def _execute_fast(payload):
                     nonlocal did_cancel_in_exec
-                    out = await run_fast_onnx_report(
-                        payload["text"],
-                        source_type=payload["source_type"],
-                        source=payload["source"],
+                    out = await _fast_report(
+                        payload["text"], payload["source_type"], payload["source"]
                     )
                     if out is not None:
+                        if payload.get("fast_first"):
+                            await fast_first.start(
+                                out[0], queue_manager, explicit=payload["explicit_fast"]
+                            )
                         if payload.get("cancel_ticket_id") and payload.get(
                             "cancel_token"
                         ):
@@ -279,7 +336,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         payload["text"],
                         payload["source_type"],
                         payload["source"],
-                        True,
+                        payload["standard_fast"],
                     )
                     if fb["status"] == "completed" and fb["result"].get("report_id"):
                         return {"report_id": fb["result"]["report_id"]}
@@ -299,6 +356,9 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         "cancel_ticket_id": req.cancel_ticket_id,
                         "cancel_token": req.cancel_token,
                         "expected_text_hash": base_hash,
+                        "fast_first": fast_first_scan,
+                        "explicit_fast": req.mode == "fast",
+                        "standard_fast": standard_fast,
                     },
                     fast_hash,
                     _execute_fast,
@@ -321,10 +381,7 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                                 cancel_token=req.cancel_token,
                                 endpoints=("full", "short"),
                             )
-                        return {
-                            "status": "started",
-                            "report_id": fres["report_id"],
-                        }
+                        return await _fast_answer(fres["report_id"])
                     if fres.get("redirect_ticket_id"):
                         redir = queue_manager.get_ticket_status(
                             fres["redirect_ticket_id"]
@@ -352,8 +409,8 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                             status_code=429,
                         )
                 elif fast_resp["status"] == "queued":
-                    return JSONResponse(fast_resp, status_code=202)
-                elif fast_resp["status"] == "rejected":
+                    return JSONResponse(_answer(fast_resp), status_code=202)
+                elif fast_resp["status"] == "rejected" and req.mode != "auto":
                     return JSONResponse(
                         {
                             "error": fast_resp["error"],
@@ -361,19 +418,29 @@ async def api_web_analyze(request: Request, req: WebAnalyzeRequest):
                         },
                         status_code=429,
                     )
+                # A scan that left the choice to the server and found the fast
+                # lane full (SLOPTOTAL_FAST_QUEUE) waits for a full analysis
+                # in the normal queue, as it did before fast-first: that cap
+                # keeps turning away only those who asked for the fast mode.
 
+        # From here on it is a full analysis (or the half-window fast mode an
+        # explicit fast request falls back to when the fast model is not there).
+        fast_first_scan = False
+        want_fast = standard_fast = want_fast and req.mode != "auto"
         if not queue_manager:
             report_id, is_cached = await start_analysis(
-                content, source_type=source_type, source=source, fast=req.fast
+                content, source_type=source_type, source=source, fast=standard_fast
             )
-            return {"status": "started", "report_id": report_id}
+            return _answer({"status": "started", "report_id": report_id})
 
-        resp = await _submit_standard(content, source_type, source, req.fast)
+        resp = await _submit_standard(content, source_type, source, standard_fast)
 
         if resp["status"] == "completed":
-            return {"status": "started", "report_id": resp["result"]["report_id"]}
+            return _answer(
+                {"status": "started", "report_id": resp["result"]["report_id"]}
+            )
         elif resp["status"] == "queued":
-            return JSONResponse(resp, status_code=202)
+            return JSONResponse(_answer(resp), status_code=202)
         elif resp["status"] == "rejected":
             return JSONResponse(
                 {"error": resp["error"], "retry_after": resp.get("retry_after", 5)},
@@ -412,6 +479,7 @@ async def report_page(request: Request, report_id: str):
     if not report:
         raise HTTPException(status_code=404, detail="Report not found")
     engines = get_engine_list_rich()
+    state = await get_report_engines(report_id)
     return templates.TemplateResponse(
         request,
         "report.html",
@@ -421,9 +489,82 @@ async def report_page(request: Request, report_id: str):
             "engine_count": len(engines),
             "bands": BANDS,
             "band_info": BAND_INFO,
-            "notes": _report_notes(report),
+            "notes": _report_notes(report, state["calibration"] if state else None),
         },
     )
+
+
+def _valid_report_id(report_id: str) -> bool:
+    return bool(report_id) and len(report_id) <= 12 and report_id.isalnum()
+
+
+@router.post(
+    "/api/web/report/{report_id}/full",
+    tags=["Web UI"],
+    summary="Run the engines a fast-first report still lacks",
+)
+async def api_web_report_full(request: Request, report_id: str):
+    """The "run the full analysis" button of a fast-first report.
+
+    The missing engines go through the full or short lane's queue like any
+    full analysis and report into the same report; when they are all in, its
+    score becomes the calibrated ensemble score. Calling it again while it is
+    queued or running starts nothing new.
+
+      200 {"status": "running"}   — the engines have started
+      200 {"status": "complete"}  — nothing left to run
+      202 {"status": "queued", "position": ..., "estimated_wait_ms": ...}
+      429 {"error": ..., "retry_after": ...}
+    """
+    if not fast_first.FAST_FIRST_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not _valid_report_id(report_id):
+        raise HTTPException(status_code=400, detail="Invalid report ID")
+    try:
+        out = await fast_first.request_full(report_id, request.app.state.queue_manager)
+    except LookupError:
+        raise HTTPException(status_code=404, detail="Report not found") from None
+    except Exception as e:
+        log.error(f"Full analysis of {report_id} could not start: {e}", exc_info=True)
+        return JSONResponse(
+            {"error": "Analysis failed. Please try again."}, status_code=500
+        )
+    if out["status"] == "error":
+        return JSONResponse(
+            {"error": out["error"], "retry_after": out.get("retry_after", 5)},
+            status_code=429,
+        )
+    return JSONResponse(out, status_code=202 if out["status"] == "queued" else 200)
+
+
+@router.get(
+    "/api/web/report/{report_id}/progress",
+    tags=["Web UI"],
+    summary="Scores and engine states of a report, without its text",
+)
+async def api_web_report_progress(report_id: str):
+    """What the report page polls while a fast-first report fills in: the
+    scores, every engine result so far, and for a fast-first report the state
+    of each engine that has no score yet (`staged`, see app/fast_first.view).
+    The analysed text is left out, so a poll stays small."""
+    if not fast_first.FAST_FIRST_ENABLED:
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not _valid_report_id(report_id):
+        raise HTTPException(status_code=400, detail="Invalid report ID")
+    # Asking is how the page says someone is still looking (app/fast_first.py).
+    await fast_first.watching(report_id)
+    report = await get_report(report_id)
+    if not report:
+        raise HTTPException(status_code=404, detail="Report not found")
+    return {
+        "id": report.id,
+        "overall_score": report.overall_score,
+        "overall_verdict": report.overall_verdict,
+        "engines_flagged": report.engines_flagged,
+        "engines_total": report.engines_total,
+        "engine_results": [r.model_dump() for r in report.engine_results],
+        "staged": await fast_first.view(report),
+    }
 
 
 @router.get(

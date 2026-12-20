@@ -7,6 +7,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Fast-first web scans** (`SLOPTOTAL_WEB_FAST_FIRST`, off by default). A web
+  scan sent with `mode: "auto"` gets the fast model's verdict at once and its
+  engine table after it: the cheap engines (the GPT-2 family and the two tiny
+  classifiers) fill in by themselves in a background lane that gives way to
+  every other analysis, and the rest run when the visitor asks for the full
+  analysis, or by themselves when the fast score is in the range where the
+  fast model is not relied on (`SLOPTOTAL_FAST_FIRST_UNSURE`, 24 to 55). When
+  they have all run, the report's score is the calibrated ensemble score, the
+  same number a full analysis gives. Every row of the table is a result of
+  that engine on that text or a state (running, queued, on request, not
+  available, error), and the count of engines that flag the text is taken over
+  the ones that ran. Languages where this measured clearly worse keep the full
+  analysis (`SLOPTOTAL_FAST_FIRST_FULL_LANGS`). New endpoints:
+  `POST /api/web/report/{id}/full` and `GET /api/web/report/{id}/progress`.
+  `/api/analyze` and requests without `mode` are unchanged. `GET /health`
+  gains `fast_first`, which says whether it is active. Figures and settings:
+  [FAST_FIRST.md](FAST_FIRST.md).
 - **Report links preview their result.** `GET /api/report/{id}/og.png` draws a
   finished report as a 1200x630 card (dial, score, verdict, words, language,
   engines that flagged it; never the text) and `GET /api/report/{id}/preview`
@@ -14,6 +31,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   crawlers (WhatsApp, X, Telegram, Slack, Discord, LinkedIn, iMessage...) to
   the preview, so a pasted report link shows that report instead of the site
   card. Copy comes from the site's 21 locales; fonts are bundled (OFL).
+
+### Fixed
+- **A finished analysis no longer throws away the GPT-2 pass of the others.**
+  The eight engines built on GPT-2 share one forward pass per text. When any
+  analysis finished, the whole cache was emptied, so an analysis running next to
+  it computed its pass again (10 to 20 s of CPU on a long text). Each analysis
+  now frees only its own text. Scores are unchanged: it is the same pass.
 
 ## [1.4.0] - 2026-12-08
 

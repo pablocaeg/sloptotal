@@ -91,11 +91,16 @@ _done_events: dict[str, asyncio.Event] = {}
 
 # report_id -> engines still to report before the overall score is final
 _scoring_left: dict[str, set[str]] = {}
+# report_id -> the analysed text, to free its GPT-2 passes when it finishes
+_texts: dict[str, str] = {}
 # Reports being scored in fast mode, and the cache tag their results are stored
 # under, so a full request never reuses one.
 _fast_reports: set[str] = set()
 FAST_TAG = f"{CALIBRATION_VERSION}+fast"
 FAST_ONNX_TAG = f"{CALIBRATION_VERSION}+fast_onnx"
+# A fast report whose remaining engines have since run (app/fast_first.py): it
+# carries the ensemble score, so a fast request is happy to reuse it.
+FAST_FIRST_FULL_TAG = f"{CALIBRATION_VERSION}+fast_first_full"
 FAST_ONNX_TIMEOUT_SECS = 10.0
 # Waiting for a turn on the model is queueing, not failure; only a wait this
 # long (an earlier inference stuck holding the model) counts as one.
@@ -426,19 +431,26 @@ async def run_fast_onnx_report(
     text: str,
     source_type: str = "text",
     source: str = "",
+    fast_first: bool = False,
 ) -> tuple[str, bool] | None:
     """Run SlopTotal Multilingual Fast (ONNX INT8) + 6 instant heuristic engines
     and persist a complete 7-engine report (~0.4s on CPU, zero full-lane load).
 
     Returns (report_id, is_cached), or None on any ONNX load/inference failure
     so callers transparently fall back to the existing full/fast pipeline.
+
+    A fast-first scan (`fast_first`, app/fast_first.py) is never handed a
+    cached half-window report (FAST_TAG): that one has no fast-model row and
+    cannot be completed, so the page would present its trimmed score as a
+    full analysis.
     """
     input_chars = len(text)
     text = fit_to_limit(text)
     text_hash = compute_text_hash(text)
 
     if CACHE_ENABLED:
-        for tag in (CALIBRATION_VERSION, FAST_ONNX_TAG, FAST_TAG):
+        tags = (CALIBRATION_VERSION, FAST_FIRST_FULL_TAG, FAST_ONNX_TAG)
+        for tag in tags if fast_first else (*tags, FAST_TAG):
             cached = await get_report_by_hash(text_hash, tag)
             if cached and is_cacheable_report(cached):
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")
@@ -597,6 +609,7 @@ async def start_analysis(
         _result_counts[report_id] = 0
         _done_events[report_id] = asyncio.Event()
         _scoring_left[report_id] = set(scoring_engines(text))
+        _texts[report_id] = text
         if fast:
             _fast_reports.add(report_id)
 
@@ -696,6 +709,7 @@ async def _finish_analysis(report_id: str) -> None:
         _result_counts.pop(report_id, None)
         _scoring_left.pop(report_id, None)
         _fast_reports.discard(report_id)
+        text = _texts.pop(report_id, None)
         done = _done_events.pop(report_id, None)
 
     async with _inflight_full_lock:
@@ -707,12 +721,14 @@ async def _finish_analysis(report_id: str) -> None:
     except Exception as e:
         log.error(f"Failed to mark report complete: {e}")
 
-    try:
-        from app.engines.gpt2_cache import clear_caches
+    # Only this text's passes: other analyses may still need theirs.
+    if text is not None:
+        try:
+            from app.engines.gpt2_cache import clear_caches
 
-        clear_caches()
-    except Exception:
-        pass
+            clear_caches(text)
+        except Exception:
+            pass
 
     if done is not None:
         done.set()

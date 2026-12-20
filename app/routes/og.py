@@ -7,6 +7,7 @@ from collections import OrderedDict
 from fastapi import APIRouter
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
+from app import fast_first
 from app.database import get_report_summary
 from app.language import detect_language
 from app.og import GENERIC_IMAGE, Preview, locale_for, preview_html, render_card
@@ -23,6 +24,8 @@ _CARDS_MAX = 64
 _RENDER = asyncio.Semaphore(2)
 
 _NO_STORE = {"Cache-Control": "no-store"}
+_FOR_GOOD = "public, max-age=2592000, immutable"
+_FOR_NOW = "public, max-age=300"
 
 
 def _valid(report_id: str) -> bool:
@@ -35,15 +38,23 @@ async def _preview(report_id: str) -> Preview | None:
     row = await get_report_summary(report_id)
     if not row:
         return None
+    score = float(row["overall_score"] or 0.0)
     return Preview(
         report_id=row["id"],
-        score=float(row["overall_score"] or 0.0),
+        score=score,
         words=int(row["word_count"] or 0),
         language=detect_language(row["text_excerpt"] or ""),
         flagged=int(row["engines_flagged"] or 0),
         total=int(row["engines_total"] or 0),
         single_model=row["single_model"],
+        verdict=not (_may_change(row) and fast_first.unsure(score)),
     )
+
+
+def _may_change(row: dict) -> bool:
+    """A fast report where fast-first is on: its score becomes the ensemble
+    score when its full analysis runs (app/fast_first.py)."""
+    return bool(row["single_model"]) and fast_first.FAST_FIRST_ENABLED
 
 
 @router.get(
@@ -64,17 +75,19 @@ async def report_card(report_id: str, lang: str = "en"):
             return RedirectResponse(GENERIC_IMAGE, status_code=302, headers=_NO_STORE)
         async with _RENDER:
             png = await asyncio.to_thread(render_card, preview, locale)
+        if preview.single_model and fast_first.FAST_FIRST_ENABLED:
+            # Its score is the fast model's until the full analysis runs: the
+            # card is drawn again each time and cached only briefly.
+            return Response(
+                png, media_type="image/png", headers={"Cache-Control": _FOR_NOW}
+            )
         _CARDS[key] = png
         while len(_CARDS) > _CARDS_MAX:
             _CARDS.popitem(last=False)
     else:
         _CARDS.move_to_end(key)
     # A finished report never changes, so the card can be cached for good.
-    return Response(
-        png,
-        media_type="image/png",
-        headers={"Cache-Control": "public, max-age=2592000, immutable"},
-    )
+    return Response(png, media_type="image/png", headers={"Cache-Control": _FOR_GOOD})
 
 
 @router.get(

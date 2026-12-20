@@ -130,9 +130,22 @@ def get_distil_outputs(text: str) -> dict:
     return result
 
 
-def clear_caches():
-    """Call after analysis is complete to free memory."""
+def clear_caches(text: str | None = None):
+    """Free the cached forward passes once an analysis is complete.
+
+    With `text`, only that text's entries go: several analyses run at once, and
+    clearing everything when one of them finished made the others, whose GPT-2
+    engines had not all run yet, compute the same forward pass again. Without
+    it, everything goes.
+    """
+    if text is None:
+        with _cache_lock:
+            _cache.clear()
+        with _distil_cache_lock:
+            _distil_cache.clear()
+        return
+    text_hash = hash(text)
     with _cache_lock:
-        _cache.clear()
+        _cache.pop(text_hash, None)
     with _distil_cache_lock:
-        _distil_cache.clear()
+        _distil_cache.pop(text_hash, None)

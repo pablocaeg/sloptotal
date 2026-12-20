@@ -471,13 +471,70 @@ async def get_report_summary(report_id: str) -> dict | None:
         row = await cursor.fetchone()
         if not row:
             return None
+        # A report with the fast model's row shows that model's score alone,
+        # until its full analysis has run (app/fast_first.py): from then on it
+        # carries the ensemble score like any other report.
         cursor = await db.execute(
-            "SELECT 1 FROM engine_results WHERE report_id = ?"
-            " AND engine_key = 'classifier_sloptotal_fast' LIMIT 1",
+            "SELECT 1 FROM engine_results e JOIN reports r ON r.id = e.report_id"
+            " WHERE e.report_id = ? AND e.engine_key = 'classifier_sloptotal_fast'"
+            " AND COALESCE(r.calibration, '') NOT LIKE '%+fast_first_full' LIMIT 1",
             (report_id,),
         )
         fast = await cursor.fetchone() is not None
         return {**dict(row), "single_model": fast}
+
+
+async def get_report_engines(report_id: str) -> dict | None:
+    """A report's calibration tag and what each engine stored for it:
+    {"calibration": str, "engines": {engine_key: (score, details)}}.
+
+    None when the report does not exist. For the fast-first table, which needs
+    to know which engines have run by key, not by display name."""
+    if not report_id or len(report_id) > 12:
+        return None
+    async with get_db() as db:
+        cursor = await db.execute(
+            "SELECT calibration FROM reports WHERE id = ?", (report_id,)
+        )
+        row = await cursor.fetchone()
+        if not row:
+            return None
+        cursor = await db.execute(
+            "SELECT engine_key, score, details FROM engine_results"
+            " WHERE report_id = ? ORDER BY id",
+            (report_id,),
+        )
+        rows = await cursor.fetchall()
+        return {
+            "calibration": row["calibration"] or "",
+            "engines": {r["engine_key"]: (r["score"], r["details"]) for r in rows},
+        }
+
+
+def get_engine_rows_sync(report_id: str) -> dict[str, tuple[float, str]]:
+    """{engine_key: (score, details)} of a report, from a worker thread."""
+    conn = get_sync_connection()
+    rows = conn.execute(
+        "SELECT engine_key, score, details FROM engine_results WHERE report_id = ?",
+        (report_id,),
+    ).fetchall()
+    return {r["engine_key"]: (r["score"], r["details"]) for r in rows}
+
+
+def update_report_counts_sync(report_id: str, flagged: int, total: int) -> None:
+    """Set how many engines have run on a report and how many of them flag it,
+    leaving its score, verdict and calibration tag as they are."""
+    conn = get_sync_connection()
+    try:
+        conn.execute(
+            "UPDATE reports SET engines_flagged = ?, engines_total = ? WHERE id = ?",
+            (flagged, total, report_id),
+        )
+        conn.commit()
+    except sqlite3.Error as e:
+        _rollback(conn)
+        log.error(f"Failed to update report counts for {report_id}: {e}")
+        raise
 
 
 async def get_report_by_hash(text_hash: str, calibration: str) -> AnalysisReport | None:
