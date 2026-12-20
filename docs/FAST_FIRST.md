@@ -106,7 +106,7 @@ On the six languages other than English that stay fast-first (Chinese, Russian, 
 
 ## CPU
 
-Measured on one machine, two CPUs, one torch thread, with texts built from the evaluation corpora at the lengths production sees (CPU seconds of the server process per scan):
+Measured on one machine, two CPUs, one torch thread, with texts built from the evaluation corpora at six lengths, from a short paragraph to a long article (CPU seconds of the server process per scan):
 
 | Words | Full analysis before (two torch threads) | Fast verdict | Fast verdict and background rows | The rest, when asked for |
 |---|---|---|---|---|
@@ -125,7 +125,7 @@ Measured on one machine, two CPUs, one torch thread, with texts built from the e
 
 The "before" column is the code before this change with two torch threads; the other columns are this code with one. The fast verdict was on screen in 0.3 to 1.8 seconds. The background rows were all in after 3 seconds on the shortest text and about 30 seconds on the long ones, on two CPUs. On all twelve texts the score after the full analysis was the same, to the decimal, as the full analysis gave before.
 
-Weighted by the lengths a public instance saw (a mean of about 1,600 words) a full analysis cost 119 CPU seconds in English and 163 in Chinese. A fast-first scan that stops at the background rows costs 19 and 23. What a visit costs on average depends on how many scans land in the unsure range and how many visitors ask for the full analysis. With about 43% of English and 28% of Chinese fast scores in the range (what that instance's fast scores looked like) and English and Chinese in its proportion:
+For a mix of lengths with a mean of about 1,600 words, a full analysis cost 119 CPU seconds in English and 163 in Chinese. A fast-first scan that stops at the background rows costs 19 and 23. What a visit costs on average depends on how many scans land in the unsure range and how many visitors ask for the full analysis. As a worked example, assuming about 43% of English and 28% of Chinese fast scores fall in the range and a mostly English mix:
 
 | Visitors who ask for the full analysis | CPU seconds per scan | Against the full analysis before |
 |---|---|---|
