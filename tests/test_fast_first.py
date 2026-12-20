@@ -7,6 +7,8 @@ the report says about the ones that have not, and that the final score is the
 one a full analysis gives."""
 
 import asyncio
+import logging
+import threading
 import uuid
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -14,7 +16,9 @@ from unittest.mock import AsyncMock
 import pytest
 
 import app.fast_first as ff
-from app.analyzer import FAST_FIRST_FULL_TAG, FAST_ONNX_TAG, _engines
+from app import analyzer, config
+from app.analyzer import FAST_FIRST_FULL_TAG, FAST_ONNX_TAG, FAST_TAG, _engines
+from app.cache import compute_text_hash
 from app.calibration import CALIBRATION_VERSION, calibrated_score
 from app.database import (
     create_report,
@@ -60,6 +64,8 @@ def _clean(monkeypatch):
     asyncio.run(init_database())
     ff.reset_state()
     monkeypatch.setattr(ff, "_queue_manager", None)
+    # The switch (SLOPTOTAL_WEB_FAST_FIRST) is on unless a test turns it off.
+    monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", True)
     yield
     ff.reset_state()
 
@@ -91,12 +97,17 @@ def ran(monkeypatch):
 
 
 async def _fast_report(
-    text: str = ENGLISH, tag: str = FAST_ONNX_TAG, fast: float = 0.91
+    text: str = ENGLISH,
+    tag: str = FAST_ONNX_TAG,
+    fast: float = 0.91,
+    text_hash: str | None = None,
 ) -> str:
     """A report as run_fast_onnx_report leaves it: the fast model and the six
     instant checks, complete, scored by the fast model alone."""
     report_id = uuid.uuid4().hex[:12]
-    await create_report(report_id, uuid.uuid4().hex, "text", "s", text, 900, 7)
+    await create_report(
+        report_id, text_hash or uuid.uuid4().hex, "text", "s", text, 900, 7
+    )
     insert_engine_result_sync(
         report_id, ff.FAST_KEY, "SlopTotal Multilingual Fast", fast, "slop", "d", ""
     )
@@ -455,6 +466,7 @@ def test_web_scan_mode(monkeypatch, enabled, full_langs, mode, fast, expected):
     full_report = AsyncMock(return_value=("fullrep00000", False))
     background = AsyncMock(return_value=True)
     monkeypatch.setattr(web, "run_fast_onnx_report", fast_report)
+    monkeypatch.setattr(ff, "run_fast_onnx_report", fast_report)
     monkeypatch.setattr(web, "start_analysis", full_report)
     monkeypatch.setattr(ff, "start", background)
 
@@ -480,7 +492,7 @@ def test_auto_scan_falls_back_to_the_full_analysis_not_the_half_windows(monkeypa
     monkeypatch.setattr(ff, "is_fast_onnx_available", lambda: True)
     monkeypatch.setattr(web, "FAST_ONNX_ENABLED", True)
     monkeypatch.setattr(web, "is_fast_onnx_available", lambda: True)
-    monkeypatch.setattr(web, "run_fast_onnx_report", AsyncMock(return_value=None))
+    monkeypatch.setattr(ff, "run_fast_onnx_report", AsyncMock(return_value=None))
     full_report = AsyncMock(return_value=("fullrep00000", False))
     monkeypatch.setattr(web, "start_analysis", full_report)
 
@@ -492,3 +504,376 @@ def test_auto_scan_falls_back_to_the_full_analysis_not_the_half_windows(monkeypa
     )
     assert resp == {"status": "started", "report_id": "fullrep00000", "mode": "full"}
     assert full_report.await_args.kwargs["fast"] is False
+
+
+def _no_queue() -> SimpleNamespace:
+    return SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(queue_manager=None))
+    )
+
+
+def _web_fast_on(monkeypatch):
+    import app.routes.web as web
+
+    monkeypatch.setattr(ff, "FAST_ONNX_ENABLED", True)
+    monkeypatch.setattr(ff, "is_fast_onnx_available", lambda: True)
+    monkeypatch.setattr(ff, "FAST_FIRST_FULL_LANGS", frozenset())
+    monkeypatch.setattr(web, "FAST_ONNX_ENABLED", True)
+    monkeypatch.setattr(web, "is_fast_onnx_available", lambda: True)
+    return web
+
+
+def test_full_analysis_that_cannot_start_leaves_the_report_available(ran, monkeypatch):
+    """Its turn in the lane comes and starting it fails (the database is
+    locked): the report must not read "running" until the next restart."""
+
+    async def run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        gate = asyncio.Event()
+        try:
+            monkeypatch.setattr(ff, "_queue_manager", qm)
+            report_id = await _fast_report(fast=0.40)
+
+            async def blocker(_payload):
+                return {"_hold": gate.wait()}
+
+            lane = ff.lane_for(ENGLISH)
+            await qm.submit(lane, {}, "blocker", blocker)
+            assert (await ff.request_full(report_id, qm))["status"] == "queued"
+
+            real = ff.get_report_engines
+            failed = []
+
+            async def locked_once(rid):
+                if not failed:
+                    failed.append(rid)
+                    raise RuntimeError("database is locked")
+                return await real(rid)
+
+            monkeypatch.setattr(ff, "get_report_engines", locked_once)
+            gate.set()
+            for _ in range(100):
+                await asyncio.sleep(0.02)
+                if failed and qm.queue_status()[lane]["active"] == 0:
+                    break
+            assert failed == [report_id] and ran == []
+            state = await ff.view(await get_report(report_id))
+            assert state["full"] == "available"
+            assert "queued" not in state["states"].values()
+            assert "running" not in state["states"].values()
+            assert qm.queue_status()[lane]["active"] == 0
+            assert report_id not in ff._jobs
+
+            # Asking again runs it.
+            assert (await ff.request_full(report_id, qm))["status"] == "running"
+            for _ in range(200):
+                await asyncio.sleep(0.02)
+                if not ff._jobs:
+                    break
+            state = await ff.view(await get_report(report_id))
+            assert state["headline"] == "ensemble"
+            assert qm.queue_status()[lane]["active"] == 0
+        finally:
+            gate.set()
+            await qm.stop()
+
+    asyncio.run(run())
+
+
+def test_full_analysis_gives_its_slot_back_after_the_time_limit(monkeypatch):
+    """An engine that hangs does not keep the report "running" nor the lane's
+    slot for good: the same limit any full analysis has."""
+    stuck = threading.Event()
+
+    def fake(engine, text, fast=False):
+        key = next(k for k, e in _engines if e is engine)
+        if key == "classifier_desklib":
+            stuck.wait(10)
+        return _result(key)
+
+    monkeypatch.setattr(ff, "_run_engine", fake)
+    monkeypatch.setattr(ff, "FULL_MAX_SECS", 0.3)
+
+    async def run():
+        qm = QueueManager(max_snippet=1, max_quick=1, max_full=1, max_short=1)
+        await qm.start()
+        try:
+            monkeypatch.setattr(ff, "_queue_manager", qm)
+            report_id = await _fast_report(fast=0.40)
+            lane = ff.lane_for(ENGLISH)
+            assert (await ff.request_full(report_id, qm))["status"] == "running"
+            for _ in range(150):
+                await asyncio.sleep(0.02)
+                if report_id not in ff._jobs:
+                    break
+            state = await ff.view(await get_report(report_id))
+            assert state["headline"] == "fast" and state["full"] == "available"
+            assert state["states"]["classifier_desklib"] == "on_demand"
+            assert qm.queue_status()[lane]["active"] == 0
+        finally:
+            stuck.set()
+            await qm.stop()
+
+    asyncio.run(run())
+
+
+def test_fast_first_scan_is_never_served_a_half_window_report(monkeypatch):
+    """A cached half-window report has no fast-model row and cannot be
+    completed: the page would show its trimmed score as a full analysis."""
+    monkeypatch.setattr(analyzer, "CACHE_ENABLED", True)
+    monkeypatch.setattr(analyzer, "is_fast_onnx_available", lambda: False)
+
+    async def run():
+        text = analyzer.fit_to_limit(ENGLISH)
+        old = await _fast_report(text, tag=FAST_TAG, text_hash=compute_text_hash(text))
+        # The half-window mode itself still reuses it, as it always has.
+        assert await analyzer.run_fast_onnx_report(ENGLISH) == (old, True)
+        assert await analyzer.run_fast_onnx_report(ENGLISH, fast_first=True) is None
+        assert await ff.fast_report(ENGLISH) is None
+
+    asyncio.run(run())
+
+
+def test_auto_scan_of_a_text_with_an_old_half_window_report_is_analysed_anew(
+    monkeypatch,
+):
+    web = _web_fast_on(monkeypatch)
+    monkeypatch.setattr(analyzer, "CACHE_ENABLED", True)
+    monkeypatch.setattr(analyzer, "is_fast_onnx_available", lambda: False)
+    full_report = AsyncMock(return_value=("fullrep00000", False))
+    monkeypatch.setattr(web, "start_analysis", full_report)
+
+    async def run():
+        text = analyzer.fit_to_limit(ENGLISH)
+        old = await _fast_report(text, tag=FAST_TAG, text_hash=compute_text_hash(text))
+        resp = await api_web_analyze(
+            _no_queue(), WebAnalyzeRequest(text=ENGLISH, mode="auto")
+        )
+        assert resp["report_id"] != old
+        assert resp == {
+            "status": "started",
+            "report_id": "fullrep00000",
+            "mode": "full",
+        }
+
+    asyncio.run(run())
+
+
+def test_the_same_text_sent_at_once_gets_one_report(monkeypatch):
+    """Three copies of one text before its fast report exists: one report and
+    one follow-up, not three reports and (on an unsure score) three full
+    analyses."""
+    _web_fast_on(monkeypatch)
+    written = []
+
+    async def slow_report(text, source_type="text", source="", fast_first=False):
+        await asyncio.sleep(0.05)
+        written.append(await _fast_report(text, fast=0.40))
+        return written[-1], False
+
+    monkeypatch.setattr(ff, "run_fast_onnx_report", slow_report)
+    started = AsyncMock()
+    monkeypatch.setattr(ff, "start", started)
+
+    async def run():
+        qm = QueueManager(
+            max_snippet=1, max_quick=1, max_full=1, max_short=1, max_fast=3
+        )
+        await qm.start()
+        try:
+            req = SimpleNamespace(
+                app=SimpleNamespace(state=SimpleNamespace(queue_manager=qm))
+            )
+            body = WebAnalyzeRequest(text=ENGLISH, mode="auto")
+            answers = await asyncio.gather(
+                *(api_web_analyze(req, body) for _ in range(3))
+            )
+            assert len(written) == 1
+            assert [a["report_id"] for a in answers] == written * 3
+            assert not ff._starting
+            # Another text is not held back by it.
+            other = await ff.fast_report(ENGLISH + " And one more sentence.")
+            assert other[0] != written[0] and len(written) == 2
+        finally:
+            await qm.stop()
+
+    asyncio.run(run())
+
+
+def test_copies_of_a_text_fall_back_together_when_the_fast_model_fails(monkeypatch):
+    calls = []
+
+    async def broken(text, source_type="text", source="", fast_first=False):
+        calls.append(text)
+        await asyncio.sleep(0.02)
+        return None
+
+    monkeypatch.setattr(ff, "run_fast_onnx_report", broken)
+
+    async def run():
+        out = await asyncio.gather(*(ff.fast_report(ENGLISH) for _ in range(3)))
+        assert out == [None, None, None] and len(calls) == 1
+        assert not ff._starting
+
+    asyncio.run(run())
+
+
+def test_auto_scan_served_a_cached_full_analysis_says_so(monkeypatch):
+    _web_fast_on(monkeypatch)
+    started = AsyncMock()
+    monkeypatch.setattr(ff, "start", started)
+
+    async def run():
+        full = await _fast_report(tag=CALIBRATION_VERSION)
+        staged = await _fast_report(tag=FAST_FIRST_FULL_TAG)
+        fresh = await _fast_report()
+        for report_id, mode in (
+            (full, "full"),
+            (staged, "fast_first"),
+            (fresh, "fast_first"),
+        ):
+            cached = AsyncMock(return_value=(report_id, True))
+            monkeypatch.setattr(ff, "run_fast_onnx_report", cached)
+            resp = await api_web_analyze(
+                _no_queue(), WebAnalyzeRequest(text=ENGLISH, mode="auto")
+            )
+            assert resp == {"status": "started", "report_id": report_id, "mode": mode}
+            assert cached.await_args.kwargs["fast_first"] is True
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("mode", "status"), [("auto", 200), ("fast", 429)])
+def test_a_full_fast_lane_turns_away_only_those_who_asked_for_fast(
+    monkeypatch, mode, status
+):
+    """SLOPTOTAL_FAST_QUEUE caps the fast lane's queue. A scan that left the
+    choice to the server then waits for a full analysis, as before fast-first."""
+    _web_fast_on(monkeypatch)
+    lanes = []
+
+    async def submit(lane, payload, text_hash, execute):
+        lanes.append(lane)
+        if lane == "fast":
+            return {"status": "rejected", "error": "Queue full", "retry_after": 7}
+        return {"status": "completed", "result": {"report_id": "fullrep00000"}}
+
+    req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(queue_manager=SimpleNamespace(submit=submit))
+        )
+    )
+    resp = asyncio.run(api_web_analyze(req, WebAnalyzeRequest(text=ENGLISH, mode=mode)))
+    if status == 429:
+        assert resp.status_code == 429 and lanes == ["fast"]
+    else:
+        assert resp == {
+            "status": "started",
+            "report_id": "fullrep00000",
+            "mode": "full",
+        }
+        assert lanes == ["fast", ff.lane_for(ENGLISH)]
+
+
+def test_switched_off_a_fast_report_is_the_plain_fast_report(ran, monkeypatch):
+    """With SLOPTOTAL_WEB_FAST_FIRST off the answers are the ones from before
+    fast-first: no `staged`, and the two fast-first routes do not exist."""
+    from fastapi import HTTPException
+
+    async def run():
+        fast = await _fast_report(fast=0.40)
+        completed = await _fast_report(tag=FAST_FIRST_FULL_TAG)
+        monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", False)
+
+        assert await ff.view(await get_report(fast)) is None
+        assert "staged" not in await api_get_report(fast)
+        for call in (
+            api_web_report_full(_no_queue(), fast),
+            api_web_report_progress(fast),
+        ):
+            with pytest.raises(HTTPException) as e:
+                await call
+            assert e.value.status_code == 404
+        assert ran == [] and not ff._jobs
+        # One completed while the switch was on still says it is complete.
+        state = await ff.view(await get_report(completed))
+        assert state["headline"] == "ensemble" and state["full"] == "done"
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected", "warns"),
+    [
+        (None, (24.0, 55.0), False),
+        ("24-55", (24.0, 55.0), False),
+        (" 30-60 ", (30.0, 60.0), False),
+        ("off", None, False),
+        ("OFF", None, False),
+        # A typo keeps the default and is reported, it does not switch it off.
+        ("24\u201355", (24.0, 55.0), True),
+        ("24,55", (24.0, 55.0), True),
+        ("55-24", (24.0, 55.0), True),
+        ("24-155", (24.0, 55.0), True),
+        ("", (24.0, 55.0), True),
+        ("on", (24.0, 55.0), True),
+    ],
+)
+def test_unsure_range_setting(caplog, raw, expected, warns):
+    with caplog.at_level(logging.WARNING, logger="sloptotal.config"):
+        assert config._unsure_range(raw) == expected
+    assert bool(caplog.records) is warns
+    if warns:
+        assert "SLOPTOTAL_FAST_FIRST_UNSURE" in caplog.text
+
+
+def test_health_says_whether_fast_first_is_on(monkeypatch):
+    monkeypatch.setattr(ff, "FAST_ONNX_ENABLED", True)
+    monkeypatch.setattr(ff, "is_fast_onnx_available", lambda: True)
+    status = ff.status()
+    assert status["active"] is True and status["switch"] is True
+    assert status["unsure_range"] == list(ff.FAST_FIRST_UNSURE)
+    # The switch alone is not enough: the fast model has to be there.
+    monkeypatch.setattr(ff, "is_fast_onnx_available", lambda: False)
+    assert ff.status()["active"] is False and ff.status()["switch"] is True
+    monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", False)
+    assert ff.status()["active"] is False and ff.status()["switch"] is False
+
+
+def test_link_preview_gives_no_verdict_where_the_page_gives_none(monkeypatch):
+    """A fast report in the unsure range shows its score without a verdict on
+    the page; its link preview and card must not add one."""
+    import io
+
+    from PIL import Image
+
+    from app.og import preview_html, render_card
+    from app.routes import og
+
+    async def run():
+        unsure = await _fast_report(fast=0.473)
+        sure = await _fast_report(fast=0.91)
+        completed = await _fast_report(tag=FAST_FIRST_FULL_TAG, fast=0.473)
+        return (
+            await og._preview(unsure),
+            await og._preview(sure),
+            await og._preview(completed),
+            unsure,
+        )
+
+    unsure, sure, completed, unsure_id = asyncio.run(run())
+    assert unsure.verdict is False and sure.verdict is True
+    assert completed.verdict is True
+    page = preview_html(unsure, "en")
+    assert "<title>47.3/100 | SlopTotal</title>" in page
+    assert 'property="og:image:alt" content="47.3/100"' in page
+    assert "Suspicious" not in page
+    assert "91.0/100 – Slop detected | SlopTotal" in preview_html(sure, "en")
+    for locale in ("en", "ar", "ja"):
+        img = Image.open(io.BytesIO(render_card(unsure, locale)))
+        assert img.size == (1200, 630)
+
+    # Switched off, a fast report previews as it did before fast-first.
+    monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", False)
+    assert asyncio.run(og._preview(unsure_id)).verdict is True

@@ -431,19 +431,26 @@ async def run_fast_onnx_report(
     text: str,
     source_type: str = "text",
     source: str = "",
+    fast_first: bool = False,
 ) -> tuple[str, bool] | None:
     """Run SlopTotal Multilingual Fast (ONNX INT8) + 6 instant heuristic engines
     and persist a complete 7-engine report (~0.4s on CPU, zero full-lane load).
 
     Returns (report_id, is_cached), or None on any ONNX load/inference failure
     so callers transparently fall back to the existing full/fast pipeline.
+
+    A fast-first scan (`fast_first`, app/fast_first.py) is never handed a
+    cached half-window report (FAST_TAG): that one has no fast-model row and
+    cannot be completed, so the page would present its trimmed score as a
+    full analysis.
     """
     input_chars = len(text)
     text = fit_to_limit(text)
     text_hash = compute_text_hash(text)
 
     if CACHE_ENABLED:
-        for tag in (CALIBRATION_VERSION, FAST_FIRST_FULL_TAG, FAST_ONNX_TAG, FAST_TAG):
+        tags = (CALIBRATION_VERSION, FAST_FIRST_FULL_TAG, FAST_ONNX_TAG)
+        for tag in tags if fast_first else (*tags, FAST_TAG):
             cached = await get_report_by_hash(text_hash, tag)
             if cached and is_cacheable_report(cached):
                 log.debug(f"Fast ONNX cache hit ({tag}) for {text_hash[:16]}...")

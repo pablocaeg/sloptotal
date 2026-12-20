@@ -221,6 +221,9 @@ async def health_check():
     }
     if app.state.queue_manager:
         resp["queue"] = app.state.queue_manager.queue_status()
+    # Whether web scans start fast-first here (SLOPTOTAL_WEB_FAST_FIRST), so
+    # the switch can be checked without sending an analysis.
+    resp["fast_first"] = fast_first.status()
     return resp
 
 

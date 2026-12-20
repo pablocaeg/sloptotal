@@ -40,7 +40,9 @@ from app.analyzer import (
     _executors,
     _run_engine,
     engine_order,
+    fit_to_limit,
     lane_for,
+    run_fast_onnx_report,
 )
 from app.cache import compute_text_hash
 from app.calibration import LANGUAGE_ONLY, calibrated_score
@@ -71,8 +73,8 @@ log = logging.getLogger("sloptotal.fast_first")
 
 FAST_KEY = "classifier_sloptotal_fast"
 
-# 53% of a full analysis's engine time (measured on 3,191 production reports):
-# never run without being asked for.
+# The three largest models, the costliest engines of a full analysis: never
+# run without being asked for.
 LARGE_ENGINES = frozenset(
     {"classifier_desklib", "classifier_remodetect", "classifier_superannotate"}
 )
@@ -108,6 +110,9 @@ BACKGROUND_MAX_WAITING = 40
 # this long stops after the engine it is on. It picks up where it left off if
 # the page comes back (a phone that was locked, a tab that was asleep).
 WATCH_TIMEOUT = 20.0
+# The longest a full analysis keeps its report "running" and its lane's slot:
+# the limit analyzer.wait_until_done gives any full analysis.
+FULL_MAX_SECS = 900.0
 
 _UNAVAILABLE = (
     "not run:",
@@ -210,6 +215,7 @@ class _Job:
 _jobs: dict[str, _Job] = {}
 _tickets: dict[str, str] = {}  # report_id -> queue ticket of its full analysis
 _tasks: set[asyncio.Task] = set()
+_starting: dict[str, asyncio.Future] = {}  # text hash -> its fast report being written
 _waiting = 0  # reports waiting for the background lane
 _watched: dict[str, float] = {}  # report_id -> when its page last asked (monotonic)
 _paused: set[str] = set()  # background runs stopped because nobody was looking
@@ -246,6 +252,7 @@ def reset_state() -> None:
     _jobs.clear()
     _tickets.clear()
     _tasks.clear()
+    _starting.clear()
     _watched.clear()
     _paused.clear()
     _slots = None
@@ -322,7 +329,12 @@ def _failed(key: str, error: Exception) -> EngineResult:
 
 def counts(rows: dict[str, tuple[float, str]]) -> tuple[int, int]:
     """(flagged, ran): the engines that produced a score, and how many of those
-    put it at 0.4 or more, the same line a full report draws."""
+    put it at 0.4 or more, the same line a full report draws.
+
+    Every row of the table counts, the fast model's too, and an engine with
+    nothing to measure does not. A plain full analysis of the same text counts
+    differently: it has no fast-model row, and its total is every engine it
+    started, whether or not it could score."""
     scores = [
         score for score, details in rows.values() if result_state(details) == "done"
     ]
@@ -356,6 +368,59 @@ def _free_gpt2(text: str) -> None:
         clear_caches(text)
     except Exception:
         pass
+
+
+def status() -> dict:
+    """For /health: whether web scans that leave the choice to the server
+    (mode="auto") start fast-first here, and the settings that decide which."""
+    model = FAST_ONNX_ENABLED and is_fast_onnx_available()
+    return {
+        "active": FAST_FIRST_ENABLED and model,
+        "switch": FAST_FIRST_ENABLED,
+        "fast_model": model,
+        "unsure_range": list(FAST_FIRST_UNSURE) if FAST_FIRST_UNSURE else None,
+        "full_languages": sorted(FAST_FIRST_FULL_LANGS),
+        "background_workers": BACKGROUND_WORKERS,
+    }
+
+
+async def mode_of(report_id: str) -> str:
+    """What a fast-first scan was answered with: "fast_first", or "full" when
+    the cache held a finished full analysis of the text."""
+    state = await get_report_engines(report_id)
+    if state is not None and not is_staged(state["calibration"]):
+        return "full"
+    return "fast_first"
+
+
+async def fast_report(
+    text: str, source_type: str = "text", source: str = ""
+) -> tuple[str, bool] | None:
+    """The fast report a fast-first scan starts from, written once per text.
+
+    The same text sent again while its fast report is still being written
+    (a double click, a retry, a page sent from two tabs) waits for that report
+    and gets it, the way the full lane hands out one ticket per text. Without
+    this each copy would get its own report and, on an unsure score, its own
+    full analysis. Returns what analyzer.run_fast_onnx_report returns."""
+    key = compute_text_hash(fit_to_limit(text))
+    pending = _starting.get(key)
+    if pending is not None:
+        out = await asyncio.shield(pending)
+        return (out[0], True) if out is not None else None
+    pending = _starting[key] = asyncio.get_running_loop().create_future()
+    out = None
+    try:
+        out = await run_fast_onnx_report(
+            text, source_type=source_type, source=source, fast_first=True
+        )
+        return out
+    finally:
+        # Whoever waited gets the report, or None (and the caller's fallback)
+        # when it could not be written.
+        pending.set_result(out)
+        if _starting.get(key) is pending:
+            del _starting[key]
 
 
 async def start(report_id: str, queue_manager=None, explicit: bool = False) -> None:
@@ -512,7 +577,15 @@ async def request_full(report_id: str, queue_manager=None) -> dict:
     job.full_state = "queued"
 
     async def _execute(_payload) -> dict:
-        return {"report_id": report_id, "_hold": await _start_full(job, lane)}
+        try:
+            hold = await _start_full(job, lane)
+        except Exception:
+            # Nothing runs (the database was locked, the lane is shutting
+            # down): the report goes back to "available" instead of reading
+            # "running" until the next restart. The queue frees the slot.
+            _give_up_full(job)
+            raise
+        return {"report_id": report_id, "_hold": hold}
 
     if queue_manager is None:
         await _execute(None)
@@ -525,21 +598,28 @@ async def request_full(report_id: str, queue_manager=None) -> dict:
             _execute,
         )
     except Exception:
-        job.full_state = ""
-        _release(job)
+        _give_up_full(job)
         raise
     if resp["status"] == "completed":
         return {"status": job.full_state or "complete"}
     if resp["status"] == "queued":
         _tickets[report_id] = resp["ticket_id"]
         return {"status": "queued", **_position(report_id)}
-    job.full_state = ""
-    _release(job)
+    _give_up_full(job)
     return {
         "status": "error",
         "error": resp.get("error", "Analysis failed"),
         "retry_after": resp.get("retry_after", 5),
     }
+
+
+def _give_up_full(job: _Job) -> None:
+    """A full analysis that did not start, or was cut off: nothing of it is
+    queued or running any more, so the report offers it again."""
+    job.full.clear()
+    job.full_state = ""
+    _tickets.pop(job.report_id, None)
+    _release(job)
 
 
 def _position(report_id: str) -> dict:
@@ -585,7 +665,7 @@ async def _start_full(job: _Job, lane: str) -> asyncio.Future:
             _executors[lane], _run_announced, job, key, engine, loop
         )
         runs.append(_collect(job, key, future))
-    task = asyncio.ensure_future(_finish_full(job, runs))
+    task = asyncio.ensure_future(_finish_full(job, runs, keys))
     _keep(task)
     return task
 
@@ -638,15 +718,25 @@ def _finalize(report_id: str, text: str) -> bool:
     return True
 
 
-async def _finish_full(job: _Job, runs: list) -> None:
+async def _finish_full(job: _Job, runs: list, keys: list[str]) -> None:
+    """Wait for the engines of a full analysis and give the report its ensemble
+    score. Never longer than FULL_MAX_SECS: an engine that hangs must not keep
+    the report "running" and the lane's slot taken; the report then keeps its
+    fast score and offers the full analysis again."""
     loop = asyncio.get_running_loop()
+    deadline = time.monotonic() + FULL_MAX_SECS
     try:
         if runs:
-            await asyncio.gather(*runs)
+            try:
+                await asyncio.wait_for(asyncio.gather(*runs), timeout=FULL_MAX_SECS)
+            except asyncio.TimeoutError:
+                log.warning(
+                    f"Full analysis of {job.report_id} still running after "
+                    f"{FULL_MAX_SECS:.0f}s: giving its slot back"
+                )
         # An engine the background lane was running when the full analysis
         # started reports through that lane; wait for it.
-        waited = time.monotonic()
-        while job.running and time.monotonic() - waited < 900:
+        while job.running and time.monotonic() < deadline:
             await asyncio.sleep(0.2)
         done = await loop.run_in_executor(None, _finalize, job.report_id, job.text)
         if done:
@@ -656,10 +746,11 @@ async def _finish_full(job: _Job, runs: list) -> None:
     except Exception as e:
         log.error(f"Full analysis of {job.report_id} failed: {e}", exc_info=True)
     finally:
-        job.full.clear()
-        job.full_state = ""
+        # Whatever was cut off no longer counts as running: its result, if it
+        # ever comes, is not kept.
+        job.running.difference_update(keys)
         _free_gpt2(job.text)
-        _release(job)
+        _give_up_full(job)
 
 
 async def view(report: AnalysisReport) -> dict | None:
@@ -674,6 +765,12 @@ async def view(report: AnalysisReport) -> dict | None:
     """
     state = await get_report_engines(report.id)
     if state is None or not is_staged(state["calibration"]):
+        return None
+    # Switched off, a fast report is the plain fast report it always was: the
+    # answer and the page are the ones from before fast-first. One that was
+    # completed while the switch was on keeps saying so; it is finished and
+    # asks for nothing.
+    if not FAST_FIRST_ENABLED and is_fast_headline(state["calibration"]):
         return None
     rows = state["engines"]
     text = report.text_excerpt

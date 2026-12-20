@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -90,12 +91,35 @@ FAST_FIRST_FULL_LANGS = frozenset(
 
 
 def _score_range(raw: str) -> tuple[float, float] | None:
-    """ "24-55" -> (24.0, 55.0); "off" (or anything that is not a range) -> None."""
+    """ "24-55" -> (24.0, 55.0); anything that is not a range -> None."""
     try:
         low, high = (float(part) for part in raw.strip().split("-", 1))
     except ValueError:
         return None
     return (low, high) if 0 <= low < high <= 100 else None
+
+
+_UNSURE_DEFAULT = "24-55"
+
+
+def _unsure_range(raw: str | None) -> tuple[float, float] | None:
+    """SLOPTOTAL_FAST_FIRST_UNSURE: a range, or "off" for none. A value that
+    is neither (a dash typed as "–", "24,55", an empty string) keeps the
+    default and says so in the log: a typo must not switch the rule off."""
+    if raw is None:
+        return _score_range(_UNSURE_DEFAULT)
+    if raw.strip().lower() == "off":
+        return None
+    parsed = _score_range(raw)
+    if parsed is None:
+        logging.getLogger("sloptotal.config").warning(
+            "SLOPTOTAL_FAST_FIRST_UNSURE=%r is not a range like 24-55 nor 'off': "
+            "using %s",
+            raw,
+            _UNSURE_DEFAULT,
+        )
+        return _score_range(_UNSURE_DEFAULT)
+    return parsed
 
 
 # The fast model's scores where its verdict is not relied on: a scan left to
@@ -105,7 +129,7 @@ def _score_range(raw: str) -> tuple[float, float] | None:
 # the fast model is almost never looking at human text, under 24 rarely at AI
 # text the ensemble would flag, and about half of all AI text lands in between.
 # "off" turns this off.
-FAST_FIRST_UNSURE = _score_range(os.getenv("SLOPTOTAL_FAST_FIRST_UNSURE", "24-55"))
+FAST_FIRST_UNSURE = _unsure_range(os.getenv("SLOPTOTAL_FAST_FIRST_UNSURE"))
 # Reports whose background engines run at the same time (one thread each).
 # 0 turns the background lane off: everything past the instant checks waits for
 # "run the full analysis".

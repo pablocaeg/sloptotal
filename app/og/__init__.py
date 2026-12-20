@@ -114,6 +114,10 @@ class Preview:
     flagged: int
     total: int
     single_model: bool
+    # False for a fast report whose score is in the range where the fast model
+    # is not relied on (app/fast_first.py): the report page gives the score
+    # without a verdict there, and so does the preview.
+    verdict: bool = True
 
     @property
     def band(self) -> int:
@@ -283,7 +287,7 @@ def render_card(preview: Preview, locale: str) -> bytes:
 
     # Left (right in Arabic): the dial and the score under its pivot.
     r, cy = 210, 360
-    _dial(layer, dial_x, cy, r, preview.score, preview.band)
+    _dial(layer, dial_x, cy, r, preview.score, preview.band if preview.verdict else -1)
     value = f"{preview.score:.1f}"
     num = _font("newsreader-400", 124 * K)
     out_of = _font(f"plex-{500}", 32 * K)
@@ -303,27 +307,30 @@ def render_card(preview: Preview, locale: str) -> bytes:
     logo_w = 216
     _logo(draw, (col_x1 - logo_w) if rtl else col_x0, 70, 46)
 
-    verdict = c["verdicts"][preview.band]
-    font, size = _fit(verdict, locale, 600, 38, 24, col_w - 56, direction)
-    chip_h = round(size * 1.9)
-    chip_w = font.getlength(verdict, direction=direction) / K + chip_h * 0.9
     chip_y = 190
-    x0 = col_x1 - chip_w if rtl else col_x0
-    draw.rounded_rectangle(
-        (x0 * K, chip_y * K, (x0 + chip_w) * K, (chip_y + chip_h) * K),
-        radius=chip_h * K / 2,
-        fill=BAND_FILL[preview.band],
-    )
-    draw.text(
-        ((x0 + chip_w / 2) * K, (chip_y + chip_h / 2) * K),
-        verdict,
-        font=font,
-        fill=BAND_ON[preview.band],
-        anchor="mm",
-        direction=direction,
-    )
-
-    y = chip_y + chip_h + 62
+    if preview.verdict:
+        verdict = c["verdicts"][preview.band]
+        font, size = _fit(verdict, locale, 600, 38, 24, col_w - 56, direction)
+        chip_h = round(size * 1.9)
+        chip_w = font.getlength(verdict, direction=direction) / K + chip_h * 0.9
+        x0 = col_x1 - chip_w if rtl else col_x0
+        draw.rounded_rectangle(
+            (x0 * K, chip_y * K, (x0 + chip_w) * K, (chip_y + chip_h) * K),
+            radius=chip_h * K / 2,
+            fill=BAND_FILL[preview.band],
+        )
+        draw.text(
+            ((x0 + chip_w / 2) * K, (chip_y + chip_h / 2) * K),
+            verdict,
+            font=font,
+            fill=BAND_ON[preview.band],
+            anchor="mm",
+            direction=direction,
+        )
+        y = chip_y + chip_h + 62
+    else:
+        # No verdict to give: the facts take the chip's place.
+        y = chip_y + 96
     for fact in preview.facts(locale):
         font, size = _fit(fact, locale, 500, 32, 22, col_w, direction)
         draw.text(
@@ -361,9 +368,15 @@ def render_card(preview: Preview, locale: str) -> bytes:
     return buf.getvalue()
 
 
+def _headline(preview: Preview, locale: str, sep: str) -> str:
+    score = f"{preview.score:.1f}/100"
+    if not preview.verdict:
+        return score
+    return f"{score}{sep}{COPY[locale]['verdicts'][preview.band]}"
+
+
 def title_for(preview: Preview, locale: str) -> str:
-    c = COPY[locale]
-    return f"{preview.score:.1f}/100 – {c['verdicts'][preview.band]} | {c['siteName']}"
+    return f"{_headline(preview, locale, ' – ')} | {COPY[locale]['siteName']}"
 
 
 def description_for(preview: Preview, locale: str) -> str:
@@ -383,7 +396,7 @@ def preview_html(preview: Preview, locale: str) -> str:
     e = html.escape
     title, desc = e(title_for(preview, locale)), e(description_for(preview, locale))
     url, image = e(preview.report_url(locale)), e(preview.image_url(locale))
-    alt = e(f"{preview.score:.1f}/100: {c['verdicts'][preview.band]}")
+    alt = e(_headline(preview, locale, ": "))
     hreflang = e(
         "zh-Hant" if locale == "zh-hant" else ("pt-BR" if locale == "pt-br" else locale)
     )

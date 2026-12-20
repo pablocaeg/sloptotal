@@ -16,7 +16,9 @@ A web scan sent with `mode: "auto"` on a server with `SLOPTOTAL_WEB_FAST_FIRST=1
 
 A scan sent with `mode: "fast"` (the visitor picked "Fast" by hand) is fast-first in any language and never starts the full analysis by itself. `mode: "full"` is the full analysis. A request without `mode` behaves exactly as before this feature: the `fast` flag decides.
 
-`mode: "auto"` falls back to the full analysis when the switch is off, the fast model is not installed, or the text's language is in `SLOPTOTAL_FAST_FIRST_FULL_LANGS`. The answer says which one started (`"mode": "fast_first" | "fast" | "full"`).
+`mode: "auto"` falls back to the full analysis when the switch is off, the fast model is not installed, the text's language is in `SLOPTOTAL_FAST_FIRST_FULL_LANGS`, or the fast lane's queue is full (`SLOPTOTAL_FAST_QUEUE`, which keeps turning away only requests that asked for the fast mode). The answer says which one started (`"mode": "fast_first" | "fast" | "full"`); it is `"full"` too when the cache already held a full analysis of the text.
+
+The same text sent again while its fast report is being written (a double click, two tabs) gets that report, not a second one.
 
 ## Every row is a result or a state
 
@@ -40,16 +42,16 @@ The count of engines that flag the text is taken over the engines that produced 
 | Step | Engines | Why |
 |---|---|---|
 | At once | the fast model, the six instant checks | about a second of CPU |
-| Background | the two tiny classifiers (BERT RAID, E5) and the eight engines built on the shared GPT-2 pass | about 15% of a full analysis's CPU: one GPT-2 pass feeds eight rows |
-| On request, or when the fast model is not sure | Desklib, ReMoDetect, SuperAnnotate, and the other classifiers | the other 80 to 85% of the CPU; the three large models alone are about half |
+| Background | the two tiny classifiers (BERT RAID, E5) and the eight engines built on the shared GPT-2 pass | an eighth to a quarter of the CPU of everything past the fast verdict (table under "CPU"): one GPT-2 pass feeds eight rows |
+| On request, or when the fast model is not sure | Desklib, ReMoDetect, SuperAnnotate and the four other classifiers (seven engines) | the rest of the CPU; the three large models are the costliest engines |
 
 The background lane has its own threads (`SLOPTOTAL_BACKGROUND_WORKERS`, default 2, one report each) and gives way: it starts an engine only while the full and short lanes have a free slot and nobody queued, and it drops a report it could not serve for two minutes (its rows then read "On request"). It also only works for someone who is looking: a report whose page has not asked for progress in 20 seconds stops after the engine it is on, and picks up again if the page comes back.
 
-When the visitor asks for the full analysis, everything still missing runs in the full or short lane like any full analysis, with the same queue, limits and position. Results the background lane already stored are kept, not computed again.
+When the visitor asks for the full analysis, everything still missing runs in the full or short lane like any full analysis, with the same queue, limits and position. Results the background lane already stored are kept, not computed again. It has the time limit of any full analysis (15 minutes): past it, or if it cannot start when its turn comes, the lane's slot is freed, the report keeps its fast score and offers the full analysis again.
 
 ## Where the fast model is not relied on
 
-The fast model ranks texts better than the ensemble on both published corpora, but its own score bands are conservative: it almost never puts human text at 55 or above, and it leaves most AI text between 20 and 55. Measured as production runs it (ONNX, 512 tokens), against the ensemble scores stored in `tests/eval/`:
+The fast model ranks texts better than the ensemble on both published corpora, but its own score bands are conservative: it almost never puts human text at 55 or above, and it leaves most AI text between 20 and 55. Measured with the model as the server runs it (ONNX INT8, 512 tokens), against the ensemble scores stored in `tests/eval/`:
 
 | Corpus | Texts (human / AI) | | Fast model alone | Ensemble | Fast-first, 24 to 55 sent to the full analysis |
 |---|---|---|---|---|---|
@@ -125,7 +127,7 @@ Measured on one machine, two CPUs, one torch thread, with texts built from the e
 
 The "before" column is the code before this change with two torch threads; the other columns are this code with one. The fast verdict was on screen in 0.3 to 1.8 seconds. The background rows were all in after 3 seconds on the shortest text and about 30 seconds on the long ones, on two CPUs. On all twelve texts the score after the full analysis was the same, to the decimal, as the full analysis gave before.
 
-For a mix of lengths with a mean of about 1,600 words, a full analysis cost 119 CPU seconds in English and 163 in Chinese. A fast-first scan that stops at the background rows costs 19 and 23. What a visit costs on average depends on how many scans land in the unsure range and how many visitors ask for the full analysis. As a worked example, assuming about 43% of English and 28% of Chinese fast scores fall in the range and a mostly English mix:
+Taking, as an assumption, a mix of these lengths with a mean of about 1,600 words, a full analysis costs 119 CPU seconds in English and 163 in Chinese, and a fast-first scan that stops at the background rows 19 and 23. What a visit costs on average depends on how many scans land in the unsure range and how many visitors ask for the full analysis. As a worked example, assuming about 43% of English and 28% of Chinese fast scores fall in the range and a mostly English mix:
 
 | Visitors who ask for the full analysis | CPU seconds per scan | Against the full analysis before |
 |---|---|---|
@@ -141,12 +143,35 @@ The range is the knob: at `26-55` the first row is 65% less, with the rule off 8
 | Variable | Default | |
 |---|---|---|
 | `SLOPTOTAL_WEB_FAST_FIRST` | off | the switch. Off: `mode: "auto"` is the full analysis |
-| `SLOPTOTAL_FAST_FIRST_UNSURE` | `24-55` | fast scores that start the full analysis by themselves; `off` for none |
+| `SLOPTOTAL_FAST_FIRST_UNSURE` | `24-55` | fast scores that start the full analysis by themselves; `off` for none. Anything else keeps the default and logs a warning |
 | `SLOPTOTAL_FAST_FIRST_FULL_LANGS` | `ar,de,hi,it,ko,nl,pl,tr` | languages whose default stays the full analysis |
 | `SLOPTOTAL_BACKGROUND_WORKERS` | `2` | background lane threads; `0` turns the lane off |
 
 It needs `SLOPTOTAL_WEB_FAST_ONNX=1` and the fast model's files (`SLOPTOTAL_FAST_ONNX_DIR`). The switch is off by default because the fast model is not part of the default download; without it nothing changes for anyone.
 
+Both variables are read when the server starts: set them in its environment and restart it (with Docker, recreate the container). `GET /health` then says what is in effect, without sending an analysis:
+
+```json
+"fast_first": {"active": true, "switch": true, "fast_model": true,
+               "unsure_range": [24.0, 55.0],
+               "full_languages": ["ar", "de", "hi", "it", "ko", "nl", "pl", "tr"],
+               "background_workers": 2}
+```
+
+`active` is the one to read: the switch is on and the fast model is loaded.
+
+## Switched off
+
+With the switch off the server answers as it did before this feature. `mode: "auto"` is the full analysis. A fast report (`+fast_onnx`) is the plain fast report: no `staged` object, no background engines, and the two routes above answer 404. Link previews are unchanged.
+
 ## Cached reports
 
-A fast-first report whose full analysis has run is stored under its own tag (`+fast_first_full`), apart from both the fast reports and the reports of `/api/analyze`. A request for a full analysis is never answered with a report that only has the fast score.
+A fast-first report whose full analysis has run is stored under its own tag (`+fast_first_full`), apart from both the fast reports and the reports of `/api/analyze`. A request for a full analysis is never answered with a report that only has the fast score, and a fast-first scan is never answered with a half-window report of the older fast mode (`+fast`): that one cannot be completed.
+
+Turning the switch on: a fast report already in the cache (made by the "Fast" option before) is reused for the same text and continued in place, so its link gains rows and, if its full analysis runs, the ensemble score. Its preview card is cached by link-preview apps for as long as they were told when it was drawn.
+
+Turning it off again: nothing is deleted. Fast reports go back to being plain fast reports, with the rows they have. Reports completed while it was on keep their ensemble score and say so. Nothing left half-done keeps running: the background lane and the queued full analyses live in memory and end with the restart; their reports keep the fast score.
+
+## Link previews
+
+`GET /api/report/{id}/preview` and `og.png` follow the page. A fast report in the unsure range has no verdict on the page, so its preview title and card carry the score alone. While a fast report can still become an ensemble report its card is cached for five minutes, not for good.

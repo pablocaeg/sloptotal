@@ -21,8 +21,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the ones that ran. Languages where this measured clearly worse keep the full
   analysis (`SLOPTOTAL_FAST_FIRST_FULL_LANGS`). New endpoints:
   `POST /api/web/report/{id}/full` and `GET /api/web/report/{id}/progress`.
-  `/api/analyze` and requests without `mode` are unchanged. Figures and
-  settings: [FAST_FIRST.md](FAST_FIRST.md).
+  `/api/analyze` and requests without `mode` are unchanged. `GET /health`
+  gains `fast_first`, which says whether it is active. Figures and settings:
+  [FAST_FIRST.md](FAST_FIRST.md).
 - **Report links preview their result.** `GET /api/report/{id}/og.png` draws a
   finished report as a 1200x630 card (dial, score, verdict, words, language,
   engines that flagged it; never the text) and `GET /api/report/{id}/preview`

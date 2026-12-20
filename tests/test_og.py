@@ -125,3 +125,44 @@ def test_card_is_served_as_cacheable_png(client):
     assert Image.open(io.BytesIO(r.content)).size == (1200, 630)
     again = client.get(f"/api/report/{report_id}/og.png?lang=ja")
     assert again.content == r.content
+
+
+def test_unsure_fast_report_previews_without_a_verdict(client, monkeypatch):
+    """Where the report page gives the score and no verdict (a fast report in
+    the range the fast model is not relied on, app/fast_first.py), so do the
+    tags and the card, and the card is not cached for good: the score changes
+    when the full analysis runs."""
+    import app.fast_first as ff
+
+    report_id = uuid.uuid4().hex[:12]
+
+    async def build():
+        await create_report(report_id, uuid.uuid4().hex, "text", "s", TEXT, 532, 7)
+        insert_engine_result_sync(
+            report_id, "classifier_sloptotal_fast", "fast", 0.473, "suspicious", "d", ""
+        )
+        await update_report_score(report_id, 47.3, "Suspicious", 1, "v+fast_onnx")
+        await mark_report_complete(report_id)
+
+    asyncio.run(build())
+
+    # Switched off: the preview from before fast-first, verdict and all.
+    monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", False)
+    page = client.get(f"/api/report/{report_id}/preview").text
+    assert "47.3/100 – Suspicious | SlopTotal" in page
+
+    monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", True)
+    page = client.get(f"/api/report/{report_id}/preview").text
+    assert "<title>47.3/100 | SlopTotal</title>" in page
+    assert 'property="og:title" content="47.3/100 | SlopTotal"' in page
+    assert "Suspicious" not in page
+    r = client.get(f"/api/report/{report_id}/og.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert r.headers["cache-control"] == "public, max-age=300"
+    assert Image.open(io.BytesIO(r.content)).size == (1200, 630)
+
+
+def test_health_reports_the_fast_first_switch(client):
+    body = client.get("/health").json()
+    assert set(body["fast_first"]) >= {"active", "switch", "fast_model", "unsure_range"}
+    assert body["fast_first"]["active"] is False  # off unless configured
