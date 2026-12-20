@@ -91,6 +91,8 @@ _done_events: dict[str, asyncio.Event] = {}
 
 # report_id -> engines still to report before the overall score is final
 _scoring_left: dict[str, set[str]] = {}
+# report_id -> the analysed text, to free its GPT-2 passes when it finishes
+_texts: dict[str, str] = {}
 # Reports being scored in fast mode, and the cache tag their results are stored
 # under, so a full request never reuses one.
 _fast_reports: set[str] = set()
@@ -597,6 +599,7 @@ async def start_analysis(
         _result_counts[report_id] = 0
         _done_events[report_id] = asyncio.Event()
         _scoring_left[report_id] = set(scoring_engines(text))
+        _texts[report_id] = text
         if fast:
             _fast_reports.add(report_id)
 
@@ -696,6 +699,7 @@ async def _finish_analysis(report_id: str) -> None:
         _result_counts.pop(report_id, None)
         _scoring_left.pop(report_id, None)
         _fast_reports.discard(report_id)
+        text = _texts.pop(report_id, None)
         done = _done_events.pop(report_id, None)
 
     async with _inflight_full_lock:
@@ -707,12 +711,14 @@ async def _finish_analysis(report_id: str) -> None:
     except Exception as e:
         log.error(f"Failed to mark report complete: {e}")
 
-    try:
-        from app.engines.gpt2_cache import clear_caches
+    # Only this text's passes: other analyses may still need theirs.
+    if text is not None:
+        try:
+            from app.engines.gpt2_cache import clear_caches
 
-        clear_caches()
-    except Exception:
-        pass
+            clear_caches(text)
+        except Exception:
+            pass
 
     if done is not None:
         done.set()

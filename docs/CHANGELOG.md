@@ -15,6 +15,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   the preview, so a pasted report link shows that report instead of the site
   card. Copy comes from the site's 21 locales; fonts are bundled (OFL).
 
+### Fixed
+- **A finished analysis no longer throws away the GPT-2 pass of the others.**
+  The eight engines built on GPT-2 share one forward pass per text. When any
+  analysis finished, the whole cache was emptied, so an analysis running next to
+  it computed its pass again (10 to 20 s of CPU on a long text). Each analysis
+  now frees only its own text. Scores are unchanged: it is the same pass.
+
 ## [1.4.0] - 2026-12-08
 
 ### Added
