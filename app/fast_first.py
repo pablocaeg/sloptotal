@@ -35,6 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from app import cpu_reservation
 from app.analyzer import (
+    _FAST_INSTANT_ENGINES,
     FAST_FIRST_FULL_TAG,
     _engines,
     _executors,
@@ -232,6 +233,27 @@ _background_executor: ThreadPoolExecutor | None = (
     else None
 )
 _ENGINES_BY_KEY = dict(_engines)
+
+
+def _row_order() -> list[str]:
+    """The rows of a fast-first table in the order they get their results:
+    the fast model, the instant checks, the background engines, the rest. It
+    does not depend on the text nor on what has run, so the table reads the
+    same while it fills, when it is done and when the report is opened again."""
+    instant = {key for key, _ in _FAST_INSTANT_ENGINES}
+    keys = [key for key, _ in _engines]
+
+    def stage(key: str) -> int:
+        if key in instant:
+            return 0
+        if key in TINY_ENGINES:
+            return 1
+        return 2 if key in GPT2_ENGINES else 3
+
+    return [FAST_KEY, *sorted(keys, key=stage)]
+
+
+ROW_ORDER = _row_order()
 
 
 def attach(queue_manager) -> None:
@@ -761,7 +783,8 @@ async def view(report: AnalysisReport) -> dict | None:
     "on_demand", "unavailable" or "error". `ran` and `flagged` count only the
     engines that produced a score. `headline` says which score the report
     shows: "fast" (the fast model alone) or "ensemble" (the calibrated
-    ensemble, once the full analysis has run).
+    ensemble, once the full analysis has run). `order` is the order of the
+    table's rows (ROW_ORDER).
     """
     state = await get_report_engines(report.id)
     if state is None or not is_staged(state["calibration"]):
@@ -810,6 +833,7 @@ async def view(report: AnalysisReport) -> dict | None:
         # (see `unsure`): the page waits for the full analysis to give a verdict.
         "unsure": headline == "fast" and unsure(fast_score),
         "states": states,
+        "order": ROW_ORDER,
         "ran": ran,
         "flagged": flagged,
         "full": full,

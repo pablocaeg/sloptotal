@@ -877,3 +877,24 @@ def test_link_preview_gives_no_verdict_where_the_page_gives_none(monkeypatch):
     # Switched off, a fast report previews as it did before fast-first.
     monkeypatch.setattr(ff, "FAST_FIRST_ENABLED", False)
     assert asyncio.run(og._preview(unsure_id)).verdict is True
+
+
+def test_rows_have_one_order_whatever_has_run(ran):
+    """The table is drawn in the order the server gives: the same while it
+    fills, once it is complete and when the report is opened again."""
+
+    async def run():
+        report_id = await _fast_report()
+        before = (await ff.view(await get_report(report_id)))["order"]
+        assert before[0] == ff.FAST_KEY and set(before[1:7]) == set(INSTANT)
+        assert set(before[7:9]) == ff.TINY_ENGINES
+        assert set(before[9:17]) == ff.GPT2_ENGINES
+        assert sorted(before[1:]) == sorted(key for key, _ in _engines)
+        await ff.request_full(report_id)
+        await _settle()
+        after = await ff.view(await get_report(report_id))
+        assert after["headline"] == "ensemble" and after["order"] == before
+        other = await _fast_report(CHINESE)
+        assert (await ff.view(await get_report(other)))["order"] == before
+
+    asyncio.run(run())
