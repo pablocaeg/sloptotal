@@ -33,7 +33,7 @@ The table never shows a number an engine did not produce on this text. A row is 
 | not available | the engine cannot score this language or this length |
 | error | it failed |
 
-The count of engines that flag the text is taken over the engines that produced a score, and says so ("3 of 9 engines that have run").
+The count of engines that flag the text is taken over the engines that produced a score, and says so ("3 of 9 engines that have run"). The rows keep one order, the one they get their results in (the fast model, the instant checks, the background engines, the rest): the `staged` object carries it as `order`, so the table reads the same while it fills, when it is done and when the report is opened again.
 
 `GET /api/web/report/{id}/progress` returns the scores, the rows and these states without the text; the report page polls it while anything is queued or running. `GET /api/report/{id}` carries the same `staged` object for a fast-first report and is unchanged for any other.
 
