@@ -119,6 +119,27 @@ def count_words(text: str) -> int:
     return len(spaced.split()) + math.ceil(unspaced)
 
 
+# Urdu and Persian are written in the Arabic script but use letters that Arabic
+# does not: Urdu has its own retroflex and final forms, and both write kaf and
+# yeh as U+06A9 and U+06CC where Arabic writes U+0643 and U+064A. Without this
+# check every Urdu or Persian text read as Arabic and was scored under the Arabic
+# fit instead of being reported as unsupported. A share rather than a single
+# letter, so an Arabic text quoting one Persian name stays Arabic.
+_URDU_LETTERS = re.compile("[\u0679\u0688\u0691\u06ba\u06be\u06c1\u06d2]")
+_PERSO_ARABIC_LETTERS = re.compile("[\u067e\u0686\u0698\u06a9\u06af\u06cc]")
+_NON_ARABIC_LETTER_SHARE = 0.02
+
+
+def _arabic_script_language(text: str, arabic_letters: int) -> str:
+    """Tell Urdu and Persian apart from Arabic by the letters only they use."""
+    threshold = _NON_ARABIC_LETTER_SHARE * arabic_letters
+    if len(_URDU_LETTERS.findall(text)) >= threshold:
+        return "ur"
+    if len(_PERSO_ARABIC_LETTERS.findall(text)) >= threshold:
+        return "fa"
+    return "ar"
+
+
 def detect_language(text: str) -> str:
     counts = _script_counts(text)
     if not counts:
@@ -130,7 +151,9 @@ def detect_language(text: str) -> str:
         )
     if script == "cyrillic":
         return "uk" if re.search("[іїєґІЇЄҐ]", text) else "ru"
-    simple = {"hangul": "ko", "arabic": "ar", "devanagari": "hi"}
+    if script == "arabic":
+        return _arabic_script_language(text, counts["arabic"])
+    simple = {"hangul": "ko", "devanagari": "hi"}
     if script in simple:
         return simple[script]
     tokens = [t.lower() for t in _TOKEN.findall(text) if len(t) > 1]
