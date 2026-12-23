@@ -131,7 +131,7 @@ def _report_notes(report, tag: str | None = None) -> list[str]:
         details_lower = (fast_entry.details or "").lower() if fast_entry else ""
         if "trimmed" in details_lower:
             notes.append(
-                f"Fast mode read only the first ~{FAST_MAX_TOKENS} tokens (about 380 words); run all 23 engines to cover the whole text."
+                f"Fast mode read only the first ~{FAST_MAX_TOKENS} tokens (about 380 words); run all 25 engines to cover the whole text."
             )
     return notes
 

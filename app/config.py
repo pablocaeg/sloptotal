@@ -50,6 +50,7 @@ MODEL_REVISIONS = {
     "MayZhou/e5-small-lora-ai-generated-detector": "483fc4969592dc20e00e5130e7187b5dd25dbcc7",
     "SuperAnnotate/ai-detector-low-fpr": "bd9e8d715c10c93399647fee65a1100f9e6e0f54",
     "desklib/ai-text-detector-v1.01": "5fdea974cd4287c61674951ec78803aa274e2fb7",
+    "ShantanuT01/gradient-ai-text-detector": "c2e8b6df87f8a211cbffb713fa9873a0c3a9713f",
     "hyunseoki/ReMoDetect-deberta": "82bd1c9151352cf1f3221d491c63f138bfa319af",
     "Hello-SimpleAI/chatgpt-detector-roberta": "d2b342c61775d5dd0221808a79983ed3b86ffd86",
     "Mike0307/ai-text-detector-zh-en": "dacee250b0f45b2aaed394bb20ca36da34f1f2e3",

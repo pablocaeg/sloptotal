@@ -56,7 +56,9 @@ INSTANT = (
     "readability",
     "formulaic",
 )
-SCORES = {key: round(0.05 + 0.04 * i, 2) for i, (key, _e) in enumerate(_engines)}
+SCORES = {
+    key: min(0.99, round(0.05 + 0.04 * i, 2)) for i, (key, _e) in enumerate(_engines)
+}
 
 
 @pytest.fixture(autouse=True)

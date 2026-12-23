@@ -1,6 +1,6 @@
 """Fit the ensemble's weights on SlopBench and write app/calibration.json.
 
-The overall score is a logistic model over the 23 engine scores:
+The overall score is a logistic model over the 25 engine scores:
 
     z = intercept + sum(weight[e] * logit(score[e]))
     z = r * z + (1 - r) * neutral,   r = words / (words + k)
@@ -49,7 +49,8 @@ ENGINE_KEYS = {
     "Fast-DetectGPT": "fast_detectgpt", "Perplexity": "perplexity", "Cross-Perplexity": "cross_perplexity",
     "Fakespot": "classifier_fakespot", "E5-Small": "classifier_e5", "BERT-tiny RAID": "classifier_bert_raid",
     "OpenAI Detector": "classifier_openai", "ChatGPT Detector": "classifier_chatgpt",
-    "Desklib DeBERTa": "classifier_desklib", "SuperAnnotate": "classifier_superannotate", "GLTR": "gltr",
+    "Desklib DeBERTa": "classifier_desklib", "Gradient": "classifier_gradient",
+    "SuperAnnotate": "classifier_superannotate", "GLTR": "gltr",
     "Log-Rank": "log_rank", "DivEye": "diveye", "Burstiness": "burstiness", "Linguistic Markers": "linguistic",
     "Structural Analysis": "structural", "Vocabulary Richness": "vocabulary", "Formulaic Patterns": "formulaic",
     "Readability Uniformity": "readability", "Sentiment & Hedging": "sentiment",
