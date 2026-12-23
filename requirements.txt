@@ -19,8 +19,10 @@ pillow>=11.0,<14
 
 # Models. Ranges rather than pins: engine scores are verified identical across
 # transformers 4.46 -> 5.x (see tests/eval/FINDINGS.md), and CPU-only torch
-# wheels are served from the PyTorch index below. For an NVIDIA GPU, swap in a
-# CUDA build of the same torch version afterwards (README, "NVIDIA GPU").
+# wheels are served from the PyTorch index below. For a GPU, swap in a CUDA or
+# ROCm build of the same torch version afterwards (README, "NVIDIA GPU"), or
+# build a GPU image: docker/Dockerfile takes TORCH_INDEX/TORCH_VERSION build
+# args and docker/Dockerfile.rocm serves AMD (README, "GPU with Docker").
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.2
 # The Chinese engine (Mike0307/ai-text-detector-zh-en) publishes only ONNX weights.

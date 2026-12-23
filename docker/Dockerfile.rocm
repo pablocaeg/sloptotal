@@ -1,0 +1,74 @@
+# AMD ROCm variant of docker/Dockerfile. The ROCm torch wheels link against
+# ROCm user-space libraries (libamdhip64, libhsa-runtime64, ...), and AMD
+# publishes those only for Ubuntu (repo.radeon.com has no Debian packages),
+# so this image builds on AMD's rocm/dev-ubuntu-24.04 base, which carries the
+# ROCm user-space, instead of python:3.14-slim. NVIDIA GPUs do not need this
+# file: docker/Dockerfile with TORCH_INDEX set to a cu* index is enough.
+#
+# Build directly, or use docker/docker-compose.amd.yml:
+#   docker build -f docker/Dockerfile.rocm \
+#     --build-arg TORCH_INDEX=https://download.pytorch.org/whl/rocm7.2 .
+# Keep the base image tag and TORCH_INDEX on the same ROCm version, and set
+# TORCH_VERSION to the CPU image's torch version so scores match (the indexes
+# resolve different latest versions, and upgrading or downgrading torch can
+# move scores). README.md, "Configuration", "GPU with Docker".
+ARG ROCM_BASE=rocm/dev-ubuntu-24.04:7.2.4
+
+FROM ${ROCM_BASE} AS builder
+
+ARG TORCH_INDEX=https://download.pytorch.org/whl/rocm7.2
+ARG TORCH_VERSION=
+
+WORKDIR /build
+
+# Ubuntu's system Python is externally managed (PEP 668) and does not look in
+# /usr/local/lib/python3.12/site-packages, so install into a venv instead of
+# the --prefix scheme docker/Dockerfile uses.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends python3-venv && \
+    rm -rf /var/lib/apt/lists/* && \
+    python3 -m venv /venv
+
+COPY requirements.txt .
+# torch must install from TORCH_INDEX alone: pip pools every index it is
+# given, and PyPI's plain torch wheel is newer than the index's +rocm build,
+# so a pooled install would silently pick the wrong (CUDA) wheel. The rest
+# installs first from PyPI; inside the venv the torch step then sees the
+# shared dependencies as satisfied and only adds torch and its own deps.
+RUN grep -v -e '^--extra-index-url https://download.pytorch.org/whl/cpu' \
+        -e '^torch' requirements.txt > requirements-rest.txt && \
+    if [ -n "$TORCH_VERSION" ]; then \
+        echo "torch==$TORCH_VERSION" > constraints.txt; \
+    else \
+        touch constraints.txt; \
+    fi && \
+    /venv/bin/pip install --no-cache-dir -r requirements-rest.txt && \
+    /venv/bin/pip install --no-cache-dir \
+        --index-url "$TORCH_INDEX" -c constraints.txt "torch>=2.2"
+
+FROM ${ROCM_BASE}
+
+WORKDIR /app
+
+# libfribidi lets Pillow's text layout (raqm) shape Arabic and Devanagari on
+# report preview cards (app/og); Pillow's wheels load it at runtime.
+RUN apt-get update && apt-get install -y --no-install-recommends libfribidi0 && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /venv /venv
+COPY . .
+
+RUN useradd -r -s /bin/false sloptotal && \
+    mkdir -p /app/models /app/data && \
+    chown -R sloptotal:sloptotal /app/models /app/data
+
+USER sloptotal
+
+ENV HF_HOME=/app/models
+ENV PATH="/venv/bin:${PATH}"
+EXPOSE 8000
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+    CMD /venv/bin/python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')" || exit 1
+
+CMD ["/venv/bin/python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
