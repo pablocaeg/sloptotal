@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ title|default("Report not found") }}: SlopTotal{% endblock %}
+{% block content %}
+<div class="band home-band">
+<section class="measure home-hero">
+    <h1 class="display">{{ title|default("Report not found") }}</h1>
+    <p class="home-hero__lead">{{ message }}</p>
+</section>
+</div>
+
+<div class="measure section">
+    <p><a href="/" class="st-btn st-btn--primary">Back to home</a></p>
+</div>
+{% endblock %}
