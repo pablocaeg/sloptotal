@@ -1,0 +1,36 @@
+# AMD GPU (ROCm) override for docker-compose.yml. Usage:
+#
+#   VIDEO_GID=$(getent group video | cut -d: -f3) \
+#   RENDER_GID=$(getent group render | cut -d: -f3) \
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.amd.yml up -d --build
+#
+# Builds docker/Dockerfile.rocm (AMD's rocm/dev-ubuntu-24.04 base with the
+# ROCm user-space, plus a ROCm torch wheel) and passes the GPU devices
+# through, per AMD's ROCm Docker documentation. The host needs the amdgpu
+# kernel driver loaded so that /dev/kfd and /dev/dri exist; ROCm itself does
+# not need to be installed on the host. Keep the base image tag and
+# TORCH_INDEX on the same ROCm version.
+#
+# The device nodes belong to the host's video/render groups, so the container
+# user needs those group IDs; VIDEO_GID and RENDER_GID are required (the
+# commands above fill them in). If ROCm still refuses to start, AMD's docs
+# suggest also adding ipc: host, shm_size: 8g, cap_add: [SYS_PTRACE] and
+# security_opt: [seccomp=unconfined], and setting HSA_OVERRIDE_GFX_VERSION
+# for GPUs their ROCm version does not list.
+#
+# TORCH_VERSION optionally pins torch to the CPU image's version (the indexes
+# resolve different latest versions; upgrading or downgrading torch can move
+# scores).
+services:
+  sloptotal:
+    build:
+      dockerfile: docker/Dockerfile.rocm
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/rocm7.2
+        # TORCH_VERSION: "2.14.1"
+    devices:
+      - /dev/kfd
+      - /dev/dri
+    group_add:
+      - "${VIDEO_GID:?Set VIDEO_GID to the host's video group GID: getent group video | cut -d: -f3}"
+      - "${RENDER_GID:?Set RENDER_GID to the host's render group GID: getent group render | cut -d: -f3}"

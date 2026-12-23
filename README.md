@@ -86,9 +86,10 @@ Models go to `~/.cache/huggingface` unless `HF_HOME` is set.
 `python scripts/smoke_test.py` then checks every route and all 24 engines.
 To build the image yourself: `docker compose -f docker/docker-compose.yml up -d`.
 
-The Docker image uses CPU-only PyTorch; for an NVIDIA GPU, install from source
-and follow [Configuration](#configuration). Offline use, updates and common
-problems are in the [self-hosting guide](https://sloptotal.com/self-host/)
+The Docker image uses CPU-only PyTorch by default; for a GPU, use the compose
+overrides in [Configuration](#configuration) (NVIDIA and AMD) or install from
+source. Offline use, updates and common problems are in the
+[self-hosting guide](https://sloptotal.com/self-host/)
 ([Markdown](https://sloptotal.com/self-host.md)).
 
 ## For AI agents
@@ -403,6 +404,44 @@ python -c "import torch; print(torch.cuda.is_available())"   # True
 for older cards. With CUDA and at least 4 GB of VRAM, startup selects the
 `performance` profile and the banner shows `Device: cuda`. All models run in
 fp32, so scores match the CPU to three decimals.
+
+**GPU with Docker:** the image builds with the CPU-only torch wheel by default,
+so `docker run --gpus all` alone still runs on the CPU. Two compose overrides
+build a GPU image and pass the GPU through. Both keep the torch version
+constraint of `requirements.txt` and accept an optional `TORCH_VERSION` build
+arg that pins torch to the CPU image's exact version — the wheel indexes
+resolve different latest versions, and upgrading or downgrading torch can move
+scores. Find the CPU image's version with
+`docker compose -f docker/docker-compose.yml exec sloptotal pip show torch`.
+
+NVIDIA (host needs the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)):
+
+```bash
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d --build
+```
+
+This builds `docker/Dockerfile` with `TORCH_INDEX` set to a CUDA index (`cu130`
+above by default) and reserves the GPU. The CUDA libraries install as pip
+packages, so the regular Debian-based image is enough.
+
+AMD (ROCm): the ROCm wheels link against ROCm user-space libraries that AMD
+publishes only for Ubuntu, so the override builds `docker/Dockerfile.rocm` on
+AMD's `rocm/dev-ubuntu-24.04` base (ROCm user-space included) with a matching
+`rocm7.2` index, and passes `/dev/kfd` and `/dev/dri` through. The host needs
+the amdgpu kernel driver loaded, not ROCm itself, and the container user needs
+the host's video/render group IDs:
+
+```bash
+VIDEO_GID=$(getent group video | cut -d: -f3) \
+RENDER_GID=$(getent group render | cut -d: -f3) \
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.amd.yml up -d --build
+```
+
+Keep the base image tag and the wheel index on the same ROCm version. GPUs
+your ROCm version does not list may also need `HSA_OVERRIDE_GFX_VERSION`; see
+[AMD's ROCm docs](https://rocm.docs.amd.com/). On both vendors the banner shows
+`Device: cuda` (PyTorch exposes AMD GPUs through the same `torch.cuda` API) and
+scores match the CPU as described above.
 
 **High-RAM CPU servers (e.g. 64 GB, no GPU):** you automatically get the `performance` profile. With no CUDA, all inference stays on CPU but you can run more concurrent workers and model pool replicas:
 

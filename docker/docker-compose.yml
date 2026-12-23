@@ -21,9 +21,11 @@ services:
 
     restart: unless-stopped
 
-  # NVIDIA GPU: this image installs CPU-only PyTorch (requirements.txt), so
-  # reserving a GPU here would not move the models to it. Run from source with
-  # a CUDA build of torch instead: README.md, "Configuration", "NVIDIA GPU".
+  # GPU: the default build installs CPU-only PyTorch (requirements.txt), so
+  # reserving a GPU here would not move the models to it. Add
+  # docker/docker-compose.gpu.yml (NVIDIA) or docker/docker-compose.amd.yml
+  # (AMD ROCm) to build a GPU image and pass the GPU through:
+  # README.md, "Configuration", "GPU with Docker".
 
 volumes:
   sloptotal-models:

@@ -1,0 +1,28 @@
+# NVIDIA GPU override for docker-compose.yml. Usage:
+#
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.gpu.yml up -d --build
+#
+# Builds the image with a CUDA torch wheel instead of the default CPU-only one
+# and reserves an NVIDIA GPU for the container. The host needs the NVIDIA
+# Container Toolkit and a driver that supports the CUDA version of the index
+# below (cu130 = CUDA 13, RTX 20xx through 50xx; for older cards pick another
+# index from https://pytorch.org/get-started/locally/ and set TORCH_INDEX).
+#
+# TORCH_VERSION optionally pins torch. The CPU and CUDA indexes resolve
+# different latest versions; set TORCH_VERSION to the torch version of the CPU
+# image so scores match exactly (upgrading or downgrading torch can move
+# scores). Find it with:
+#   docker compose -f docker/docker-compose.yml exec sloptotal pip show torch
+services:
+  sloptotal:
+    build:
+      args:
+        TORCH_INDEX: https://download.pytorch.org/whl/cu130
+        # TORCH_VERSION: "2.14.1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
