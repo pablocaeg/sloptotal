@@ -47,6 +47,7 @@ from app.engines.classifier_chatgpt import ClassifierChatGPTEngine
 from app.engines.classifier_desklib import ClassifierDesklibEngine
 from app.engines.classifier_e5 import ClassifierE5Engine
 from app.engines.classifier_fakespot import ClassifierFakespotEngine
+from app.engines.classifier_gradient import ClassifierGradientEngine
 from app.engines.classifier_openai import ClassifierOpenAIEngine
 from app.engines.classifier_remodetect import ClassifierReMoDetectEngine
 from app.engines.classifier_sloptotal_fast import (
@@ -177,6 +178,10 @@ _engines = [
         ClassifierDesklibEngine(),
     ),  # DeBERTa-v3, trained on GPT-4/Claude
     (
+        "classifier_gradient",
+        ClassifierGradientEngine(),
+    ),  # DeBERTa-v3-large, strong out-of-distribution results
+    (
         "classifier_superannotate",
         ClassifierSuperAnnotateEngine(),
     ),  # RoBERTa-large, low FPR
@@ -206,6 +211,7 @@ _CHEAP_ENGINES = frozenset(
 # so the longest job starts first and the tier ends as early as it can.
 _ENGINE_COST = {
     "classifier_desklib": 5,
+    "classifier_gradient": 5,
     "classifier_superannotate": 4,
     "classifier_remodetect": 4,
     "binoculars": 3,
@@ -974,7 +980,7 @@ def _calculate_calibrated_score(
 def _calculate_full_calibrated_score(
     result_map: dict[str, "EngineResult"], text: str = ""
 ) -> tuple[float, str]:
-    """Overall 0-100 score and confidence for the full 23-engine pipeline.
+    """Overall 0-100 score and confidence for the full 25-engine pipeline.
 
     A logistic model over the engine scores whose weights were fitted on
     SlopBench (tests/eval/slopbench), with a separate fit for non-English

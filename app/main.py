@@ -176,6 +176,7 @@ def _preload_models():
             ("TMR RoBERTa", "app.engines.classifier_tmr", "_init_pool"),
             ("BERT-tiny RAID", "app.engines.classifier_bert_raid", "_init_pool"),
             ("Desklib DeBERTa", "app.engines.classifier_desklib", "_load_model"),
+            ("Gradient DeBERTa", "app.engines.classifier_gradient", "_load_model"),
             (
                 "SuperAnnotate RoBERTa",
                 "app.engines.classifier_superannotate",
@@ -196,7 +197,7 @@ def _preload_models():
                 mark_failed(module_path.rsplit(".", 1)[1], e)
                 log.warning(f"{name} preload failed: {e}")
 
-        log.info("Model preloading complete — 24 engines ready")
+        log.info("Model preloading complete — 25 engines ready")
         if not _quiet():
             log.info(STAR_LINE)
 

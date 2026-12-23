@@ -75,7 +75,7 @@ def main() -> int:
     r = c.get("/api/engines")
     body = r.json()
     engines = body["engines"] if isinstance(body, dict) else body
-    check("GET /api/engines lists 24", r.status_code == 200 and len(engines) == 24)
+    check("GET /api/engines lists 25", r.status_code == 200 and len(engines) == 25)
 
     scores = {}
     for label, text in (("ai", AI_TEXT), ("human", HUMAN_TEXT)):
@@ -87,7 +87,7 @@ def main() -> int:
         bad = engine_failures(res)
         check(
             f"POST /api/analyze ({label})",
-            r.status_code == 200 and len(res) == 24 and not bad,
+            r.status_code == 200 and len(res) == 25 and not bad,
             f"{rep.get('overall_score')} {rep.get('overall_verdict')!r}, {len(res)} engines, "
             f"{ms:.0f} ms" + (f", FAILED: {bad}" if bad else ""),
         )
@@ -156,7 +156,7 @@ def main() -> int:
     bad = engine_failures(events)
     check(
         "GET /api/stream/{id} streams all engines",
-        len({e.get("key") or e.get("engine_name") for e in events}) == 24 and not bad,
+        len({e.get("key") or e.get("engine_name") for e in events}) == 25 and not bad,
         f"{len(events)} events" + (f", FAILED: {bad}" if bad else ""),
     )
 

@@ -74,10 +74,15 @@ log = logging.getLogger("sloptotal.fast_first")
 
 FAST_KEY = "classifier_sloptotal_fast"
 
-# The three largest models, the costliest engines of a full analysis: never
-# run without being asked for.
+# The largest models, the costliest engines of a full analysis: never run
+# without being asked for.
 LARGE_ENGINES = frozenset(
-    {"classifier_desklib", "classifier_remodetect", "classifier_superannotate"}
+    {
+        "classifier_desklib",
+        "classifier_gradient",
+        "classifier_remodetect",
+        "classifier_superannotate",
+    }
 )
 # One GPT-2 Medium pass (and one DistilGPT-2 pass) serves all eight, so they
 # run together or not at all.
