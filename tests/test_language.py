@@ -283,3 +283,29 @@ def test_dutch_is_still_dutch():
         "voordat het besluit werd genomen."
     )
     assert detect_language(text) == "nl"
+
+
+# Urdu and Persian are written in the Arabic script, so script alone read them as
+# Arabic and they were scored under the Arabic fit instead of being reported.
+ARABIC_SCRIPT_SENTENCES = {
+    "ur": (
+        "شہر کی کونسل نے کئی مہینوں کی بحث کے بعد منصوبہ منظور کر لیا، اور علاقے "
+        "کے رہائشیوں نے کہا کہ ووٹنگ سے پہلے ان سے کوئی مشورہ نہیں کیا گیا تھا۔"
+    ),
+    "fa": (
+        "شورای شهر پس از چند ماه بحث این طرح را تصویب کرد و ساکنان محله گفتند که "
+        "پیش از رای‌گیری هیچ‌کس با آنها مشورت نکرده بود."
+    ),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(ARABIC_SCRIPT_SENTENCES))
+def test_urdu_and_persian_are_not_mistaken_for_arabic(lang):
+    text = ARABIC_SCRIPT_SENTENCES[lang]
+    assert detect_language(text) == lang
+    assert language_support(detect_language(text)) == "unsupported"
+
+
+def test_arabic_quoting_a_persian_name_is_still_arabic():
+    text = SAMPLES["ar"] + " وقال المتحدث باسم بلدية پارس إن القرار نهائي."
+    assert detect_language(text) == "ar"
