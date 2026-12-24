@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+- **URL scans connect to the address that was checked.** The private-address
+  guard looked up the hostname, checked the answer and let the HTTP client look
+  it up again to connect, so a domain that changed its answer in between (DNS
+  rebinding) could make the server read an internal page. The scan now connects
+  to the checked address itself, on every redirect hop, with one lookup per
+  hop. Upgrade if your instance is reachable by people you don't trust. Behind a
+  proxy set with `HTTP_PROXY`/`HTTPS_PROXY`, scans now connect directly.
+  Reported by Ugur Celik (@ucsurf).
+
 ### Added
 - **Fast-first web scans** (`SLOPTOTAL_WEB_FAST_FIRST`, off by default). A web
   scan sent with `mode: "auto"` gets the fast model's verdict at once and its
