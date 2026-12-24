@@ -105,41 +105,85 @@ ALLOW_PRIVATE_URLS = os.getenv("SLOPTOTAL_ALLOW_PRIVATE_URLS", "").lower() in (
 MAX_HTML_BYTES = 5_000_000
 
 
-async def _check_public_url(url: str) -> None:
-    """Reject non-HTTP schemes and hosts that resolve to private addresses."""
+# A page behind a dead address should not hold the scan for 15 s per address.
+MAX_CONNECT_ADDRESSES = 3
+
+
+async def _public_addresses(url: str) -> list[str]:
+    """Addresses of the URL's host, in resolver order, once all of them are public.
+
+    Rejects other schemes and any host with a private, loopback or link-local
+    answer. The caller must connect to one of the returned addresses: resolving
+    the name again could give a different, private answer (DNS rebinding).
+    """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("Only http:// and https:// URLs can be scanned.")
-    if ALLOW_PRIVATE_URLS:
-        return
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(
             parsed.hostname, None, type=socket.SOCK_STREAM
         )
-    except socket.gaierror as exc:
+    except (socket.gaierror, UnicodeError) as exc:
         raise ValueError(f"Could not resolve {parsed.hostname}.") from exc
+    addresses: list[str] = []
     for info in infos:
-        addr = ipaddress.ip_address(info[4][0].split("%")[0])
-        if not addr.is_global:
+        address = ipaddress.ip_address(info[4][0].split("%")[0])
+        if not address.is_global:
             raise ValueError("That URL points to a private network address.")
+        if str(address) not in addresses:
+            addresses.append(str(address))
+    if not addresses:
+        raise ValueError(f"Could not resolve {parsed.hostname}.")
+    return addresses
+
+
+class _PublicOnlyTransport(httpx.AsyncHTTPTransport):
+    """Connects to the exact address that passed the check, on every request.
+
+    Redirect hops come through here too. The request is sent to the address
+    itself, with the original Host header and the original name for TLS (SNI and
+    certificate check), so no second DNS lookup takes place. It uses only public
+    httpx features: if one of them changes, requests fail instead of quietly
+    going out unchecked.
+    """
+
+    def __init__(self) -> None:
+        # No keep-alive: connections are pooled by address, and two hostnames
+        # behind one address must not share a TLS session.
+        super().__init__(limits=httpx.Limits(max_keepalive_connections=0))
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        addresses = await _public_addresses(str(request.url))
+        error: httpx.TransportError | None = None
+        for address in addresses[:MAX_CONNECT_ADDRESSES]:
+            pinned = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": request.url.host},
+            )
+            try:
+                return await super().handle_async_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                error = exc  # nothing was sent yet: try the next checked address
+        assert error is not None
+        raise error
 
 
 async def _fetch(url: str) -> httpx.Response:
-    """GET a public URL, re-checking every redirect hop against the guard."""
+    """GET a public URL. Every hop, redirects included, is checked and pinned."""
     headers = {
         "User-Agent": "Mozilla/5.0 (compatible; SlopTotal/1.0; +https://sloptotal.com)"
     }
-
-    async def guard(request: httpx.Request) -> None:
-        await _check_public_url(str(request.url))
-
+    transport = None if ALLOW_PRIVATE_URLS else _PublicOnlyTransport()
     async with httpx.AsyncClient(
-        follow_redirects=True,
-        timeout=15.0,
-        max_redirects=5,
-        event_hooks={"request": [guard]},
+        follow_redirects=True, timeout=15.0, max_redirects=5, transport=transport
     ) as client:
-        response = await client.get(url, headers=headers)
+        try:
+            response = await client.get(url, headers=headers)
+        except httpx.UnsupportedProtocol as exc:
+            raise ValueError("Only http:// and https:// URLs can be scanned.") from exc
         response.raise_for_status()
         if len(response.content) > MAX_HTML_BYTES:
             raise ValueError("Page is too large to scan.")
