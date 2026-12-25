@@ -1398,10 +1398,9 @@ def compute_gpt2_signals(text: str) -> dict | None:
     percentages — or None if text is too short / model fails.
     """
     import math
-    import re
     import statistics
 
-    import torch
+    from app.engines.burstiness import sentence_perplexities
 
     try:
         from app.engines.gpt2_cache import get_gpt2_outputs
@@ -1411,61 +1410,25 @@ def compute_gpt2_signals(text: str) -> dict | None:
         log.warning(f"GPT-2 signals failed: {e}")
         return None
 
-    if outputs["logits"] is None or outputs["n_tokens"] < 10:
+    if outputs["n_tokens"] < 10:
         return None
 
-    logits = outputs["logits"]
-    input_ids = outputs["input_ids"]
     n_tokens = outputs["n_tokens"]
-    perplexity = math.exp(outputs["loss"]) if outputs["loss"] is not None else None
-
-    # --- GLTR-style token rank percentages ---
-    pred_logits = logits[0, :-1]
-    actual_tokens = input_ids[0, 1:]
-    actual_logit_vals = pred_logits.gather(1, actual_tokens.unsqueeze(1))
-    ranks = (pred_logits > actual_logit_vals).sum(dim=-1)
-
+    perplexity = math.exp(outputs["loss"])
+    ranks = outputs["ranks"]
     top10_pct = (ranks < 10).sum().item() / n_tokens
     top100_pct = (ranks < 100).sum().item() / n_tokens
 
-    # --- Burstiness: per-sentence perplexity CV ---
-    log_probs = torch.log_softmax(logits[0, :-1], dim=-1)
-    token_losses = -log_probs.gather(1, actual_tokens.unsqueeze(1)).squeeze()
-
-    sentences = re.split(r"(?<=[.!?])\s+", text)
-    sentences = [s.strip() for s in sentences if len(s.strip().split()) >= 5]
-
     burstiness_cv = None
-    if len(sentences) >= 4:
-        from app.engines.perplexity import _load_model
-
-        _, tokenizer = _load_model()
-
-        sentence_pps = []
-        token_offset = 0
-        full_token_count = token_losses.size(0)
-
-        for sent in sentences:
-            sent_tokens = tokenizer.encode(sent, add_special_tokens=False)
-            sent_len = len(sent_tokens)
-            if token_offset + sent_len > full_token_count:
-                sent_len = full_token_count - token_offset
-            if sent_len >= 4:
-                sent_losses = token_losses[token_offset : token_offset + sent_len]
-                mean_loss = sent_losses.mean().item()
-                sentence_pps.append(math.exp(mean_loss))
-            token_offset += sent_len
-            if token_offset >= full_token_count:
-                break
-
-        if len(sentence_pps) >= 4:
-            mean_pp = statistics.mean(sentence_pps)
-            if mean_pp > 0:
-                burstiness_cv = statistics.stdev(sentence_pps) / mean_pp
+    sentence_pps = sentence_perplexities(text, outputs, minimum=4)
+    if sentence_pps and len(sentence_pps) >= 4:
+        mean_pp = statistics.mean(sentence_pps)
+        if mean_pp > 0:
+            burstiness_cv = statistics.stdev(sentence_pps) / mean_pp
 
     return {
         "burstiness_cv": round(burstiness_cv, 4) if burstiness_cv is not None else None,
-        "perplexity": round(perplexity, 2) if perplexity is not None else None,
+        "perplexity": round(perplexity, 2),
         "top10_pct": round(top10_pct, 4),
         "top100_pct": round(top100_pct, 4),
     }

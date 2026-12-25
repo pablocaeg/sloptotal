@@ -26,12 +26,16 @@ def fast_windows(enabled: bool = True) -> Iterator[None]:
     that change partway through; short texts, which fit in one window, are not
     affected.
     """
-    previous = getattr(_mode, "fast", False)
+    previous = fast_windows_enabled()
     _mode.fast = enabled
     try:
         yield
     finally:
         _mode.fast = previous
+
+
+def fast_windows_enabled() -> bool:
+    return getattr(_mode, "fast", False)
 
 
 def window_starts(
@@ -44,7 +48,7 @@ def window_starts(
     one very long paste cannot hold a large model for minutes while other
     analyses wait for it. Inside fast_windows, max_windows is halved (at least 2).
     """
-    if getattr(_mode, "fast", False):
+    if fast_windows_enabled():
         max_windows = max(2, max_windows // 2)
     starts = list(range(0, n_tokens, stride))
     if len(starts) <= max_windows:

@@ -1,18 +1,17 @@
 import math
-import threading
 
 import torch
 from transformers import GPT2LMHeadModel, GPT2TokenizerFast
 
 from app.autoconfig import get_device
 from app.config import GPT2_MODEL, MODEL_REVISIONS
-from app.engines.base import BaseEngine
+from app.engines.base import BaseEngine, FairLock
 from app.model_pool import LOAD_LOCK as _load_lock
 from app.schemas import EngineResult, score_to_engine_verdict
 
 _model = None
 _tokenizer = None
-_lock = threading.Lock()
+_lock = FairLock()
 
 
 def _load_model():

@@ -1,7 +1,5 @@
 import math
 
-import torch
-
 from app.engines.base import BaseEngine
 from app.schemas import EngineResult, score_to_engine_verdict
 
@@ -53,7 +51,7 @@ class DivEyeEngine(BaseEngine):
                 description=self.description,
             )
 
-        if outputs["logits"] is None or outputs["n_tokens"] < 10:
+        if outputs["n_tokens"] < 10:
             return EngineResult(
                 engine_name=self.name,
                 score=0.0,
@@ -62,18 +60,8 @@ class DivEyeEngine(BaseEngine):
                 description=self.description,
             )
 
-        logits = outputs["logits"]
-        input_ids = outputs["input_ids"]
         n_tokens = outputs["n_tokens"]
-
-        log_probs = torch.log_softmax(logits[0, :-1], dim=-1)
-        actual_tokens = input_ids[0, 1:]
-        surprisals = (
-            -log_probs.gather(1, actual_tokens.unsqueeze(1)).squeeze()
-        ).tolist()
-
-        if isinstance(surprisals, float):
-            surprisals = [surprisals]
+        surprisals = outputs["token_losses"].tolist()
 
         mean_s, std_s, skew_s, kurt_s = _compute_stats(surprisals)
 

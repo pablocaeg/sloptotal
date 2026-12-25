@@ -39,7 +39,7 @@ class LogRankEngine(BaseEngine):
                 description=self.description,
             )
 
-        if outputs["logits"] is None or outputs["n_tokens"] < 10:
+        if outputs["n_tokens"] < 10:
             return EngineResult(
                 engine_name=self.name,
                 score=0.0,
@@ -48,14 +48,8 @@ class LogRankEngine(BaseEngine):
                 description=self.description,
             )
 
-        logits = outputs["logits"]
-        input_ids = outputs["input_ids"]
         n_tokens = outputs["n_tokens"]
-
-        pred_logits = logits[0, :-1]
-        actual_tokens = input_ids[0, 1:]
-        actual_logit_vals = pred_logits.gather(1, actual_tokens.unsqueeze(1))
-        ranks = (pred_logits > actual_logit_vals).sum(dim=-1).float()
+        ranks = outputs["ranks"].float()
 
         log_ranks = torch.log(ranks + 1)
         mean_log_rank = log_ranks.mean().item()

@@ -1,151 +1,147 @@
-"""
-Shared GPT-2 forward pass cache.
-
-Multiple engines need the same GPT-2 Large logits/loss for the same text.
-Instead of each engine acquiring the lock and running its own forward pass,
-they all call get_gpt2_outputs() which computes once and caches.
-
-This turns 6 sequential forward passes into 1 — the single biggest speedup.
-"""
+"""Share one bounded series of GPT-2 passes across the statistical engines."""
 
 import threading
 from collections import OrderedDict
+from concurrent.futures import Future
 
 import torch
 
-_cache_lock = threading.Lock()
-_cache: OrderedDict[int, dict] = OrderedDict()
+from app.engines.base import fast_windows_enabled, window_starts
+
+# Each 1,024-token context predicts at most 1,023 next tokens.
+_PREDICTIONS = 1023
 _MAX_CACHE = 5
+_cache_lock = threading.Lock()
+_cache: OrderedDict[tuple[int, bool], dict] = OrderedDict()
+_distil_cache: OrderedDict[tuple[int, bool], dict] = OrderedDict()
+_pending: dict[tuple[int, bool, bool], Future] = {}
+
+
+def _token_stats(logits: torch.Tensor, targets: torch.Tensor) -> dict:
+    """Keep only the rank, loss and curvature of each sampled prediction."""
+    indices = targets.unsqueeze(1)
+    ranks = (logits > logits.gather(1, indices)).sum(dim=-1)
+    log_probs = torch.log_softmax(logits, dim=-1)
+    actual = log_probs.gather(1, indices).squeeze(1)
+
+    # Fast-DetectGPT: standardize the observed log probability under the model.
+    probs = torch.softmax(logits, dim=-1)
+    expected = (probs * log_probs).sum(dim=-1)
+    variance = (probs * log_probs**2).sum(dim=-1) - expected**2
+    curvature = (actual - expected) / variance.clamp(min=1e-10).sqrt()
+    return {"ranks": ranks, "token_losses": -actual, "curvature": curvature}
+
+
+@torch.no_grad()
+def _compute(text: str, distil: bool) -> dict:
+    from app.engines.cross_perplexity import _distil_lock, _load_distil_model
+    from app.engines.perplexity import _load_model, _lock
+
+    model, tokenizer = _load_distil_model() if distil else _load_model()
+    lock = _distil_lock if distil else _lock
+    with lock:
+        encoded = tokenizer(
+            text,
+            return_tensors="pt",
+            truncation=False,
+            verbose=False,
+            return_offsets_mapping=not distil,
+        )
+    ids = encoded.input_ids
+    n = max(0, ids.size(1) - 1)
+    # Keep the original minimum lengths for the two models.
+    if n < (9 if distil else 5):
+        return {"loss": None, "n_tokens": n}
+
+    device = next(model.parameters()).device
+    total_loss = 0.0
+    count = 0
+    stats = []
+    token_ends = []
+    # Window the prediction positions, not the input tokens. Adjacent windows
+    # share one context token, so no next-token prediction falls on a seam.
+    for start in window_starts(n, _PREDICTIONS, _PREDICTIONS):
+        end = min(start + _PREDICTIONS, n)
+        left = max(0, end - _PREDICTIONS)
+        window = ids[:, left : end + 1].to(device)
+        labels = window
+        if left < start:
+            # Give a short final window full left context, but never score a
+            # target twice. GPT-2 shifts the labels internally.
+            labels = window.clone()
+            labels[:, : start - left + 1] = -100
+
+        with lock:
+            output = model(window, labels=labels)
+            total_loss += output.loss.item() * (end - start)
+            if not distil:
+                logits = output.logits[0, start - left : -1].cpu()
+            del output
+        count += end - start
+        if not distil:
+            stats.append(_token_stats(logits, ids[0, start + 1 : end + 1]))
+            del logits
+            if n > _PREDICTIONS:
+                # Absolute character offsets keep sampled losses aligned with
+                # the original sentences even when the window cap skips text.
+                token_ends.extend(
+                    encoded.offset_mapping[0, start + 1 : end + 1, 1].tolist()
+                )
+
+    result = {"loss": total_loss / count, "n_tokens": count}
+    if not distil:
+        result.update({key: torch.cat([s[key] for s in stats]) for key in stats[0]})
+        result["token_ends"] = token_ends
+    return result
+
+
+def _cached(text: str, *, distil: bool) -> dict:
+    cache = _distil_cache if distil else _cache
+    key = (hash(text), fast_windows_enabled())
+    pending_key = (*key, distil)
+    # The model lock is released between windows to let short requests through.
+    # Engines sharing a text wait for its result without holding either lock.
+    with _cache_lock:
+        if key in cache:
+            return cache[key]
+        pending = _pending.get(pending_key)
+        if pending is None:
+            future = _pending[pending_key] = Future()
+    if pending is not None:
+        return pending.result()
+
+    try:
+        result = _compute(text, distil)
+        with _cache_lock:
+            cache[key] = result
+            while len(cache) > _MAX_CACHE:
+                cache.popitem(last=False)
+        future.set_result(result)
+        return result
+    except BaseException as exc:
+        future.set_exception(exc)
+        raise
+    finally:
+        with _cache_lock:
+            del _pending[pending_key]
 
 
 def get_gpt2_outputs(text: str) -> dict:
-    """
-    Returns cached GPT-2 Large outputs for the given text.
-    Dict keys: 'logits', 'loss', 'input_ids', 'n_tokens'
-    All tensors are detached (no grad).
-    """
-    text_hash = hash(text)
-
-    with _cache_lock:
-        if text_hash in _cache:
-            return _cache[text_hash]
-
-    # Not cached — compute under the model lock
-    from app.engines.perplexity import _load_model, _lock
-
-    model, tokenizer = _load_model()
-
-    with _lock:
-        # Double-check after acquiring lock (another thread may have computed it)
-        with _cache_lock:
-            if text_hash in _cache:
-                return _cache[text_hash]
-
-        encodings = tokenizer(
-            text, return_tensors="pt", truncation=True, max_length=1024
-        )
-        input_ids = encodings.input_ids
-        n_tokens = input_ids.size(1) - 1
-
-        if n_tokens < 5:
-            result = {
-                "logits": None,
-                "loss": None,
-                "input_ids": input_ids,
-                "n_tokens": n_tokens,
-            }
-        else:
-            # Forward pass on the model's device; results come back to the CPU so
-            # the engines' post-processing is unchanged and the cache (up to 5
-            # copies of 1024 x 50257 logits) never holds GPU memory.
-            device_ids = input_ids.to(next(model.parameters()).device)
-            with torch.no_grad():
-                outputs = model(device_ids, labels=device_ids)
-                result = {
-                    "logits": outputs.logits.detach().cpu(),
-                    "loss": outputs.loss.item(),
-                    "input_ids": input_ids.detach(),
-                    "n_tokens": n_tokens,
-                }
-
-    # Store in cache
-    with _cache_lock:
-        _cache[text_hash] = result
-        while len(_cache) > _MAX_CACHE:
-            _cache.popitem(last=False)
-
-    return result
-
-
-# Same pattern for DistilGPT-2
-_distil_cache_lock = threading.Lock()
-_distil_cache: OrderedDict[int, dict] = OrderedDict()
+    """Return pooled loss, ranks, token losses and curvature for sampled targets."""
+    return _cached(text, distil=False)
 
 
 def get_distil_outputs(text: str) -> dict:
-    """
-    Returns cached DistilGPT-2 outputs: 'loss', 'input_ids', 'n_tokens'
-    """
-    text_hash = hash(text)
-
-    with _distil_cache_lock:
-        if text_hash in _distil_cache:
-            return _distil_cache[text_hash]
-
-    from app.engines.cross_perplexity import _distil_lock, _load_distil_model
-
-    model, tokenizer = _load_distil_model()
-
-    with _distil_lock:
-        with _distil_cache_lock:
-            if text_hash in _distil_cache:
-                return _distil_cache[text_hash]
-
-        encodings = tokenizer(
-            text, return_tensors="pt", truncation=True, max_length=1024
-        )
-        input_ids = encodings.input_ids
-
-        if input_ids.size(1) < 10:
-            result = {
-                "loss": None,
-                "input_ids": input_ids,
-                "n_tokens": input_ids.size(1) - 1,
-            }
-        else:
-            device_ids = input_ids.to(next(model.parameters()).device)
-            with torch.no_grad():
-                outputs = model(device_ids, labels=device_ids)
-                result = {
-                    "loss": outputs.loss.item(),
-                    "input_ids": input_ids.detach(),
-                    "n_tokens": input_ids.size(1) - 1,
-                }
-
-    with _distil_cache_lock:
-        _distil_cache[text_hash] = result
-        while len(_distil_cache) > _MAX_CACHE:
-            _distil_cache.popitem(last=False)
-
-    return result
+    """Use the same target positions as GPT-2 for the two comparison engines."""
+    return _cached(text, distil=True)
 
 
 def clear_caches(text: str | None = None):
-    """Free the cached forward passes once an analysis is complete.
-
-    With `text`, only that text's entries go: several analyses run at once, and
-    clearing everything when one of them finished made the others, whose GPT-2
-    engines had not all run yet, compute the same forward pass again. Without
-    it, everything goes.
-    """
-    if text is None:
-        with _cache_lock:
-            _cache.clear()
-        with _distil_cache_lock:
-            _distil_cache.clear()
-        return
-    text_hash = hash(text)
+    """Free both modes of this text without evicting other running analyses."""
     with _cache_lock:
-        _cache.pop(text_hash, None)
-    with _distil_cache_lock:
-        _distil_cache.pop(text_hash, None)
+        for cache in (_cache, _distil_cache):
+            if text is None:
+                cache.clear()
+            else:
+                for fast in (False, True):
+                    cache.pop((hash(text), fast), None)

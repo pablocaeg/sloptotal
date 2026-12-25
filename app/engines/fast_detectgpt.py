@@ -1,5 +1,3 @@
-import torch
-
 from app.engines.base import BaseEngine
 from app.schemas import EngineResult, score_to_engine_verdict
 
@@ -39,7 +37,7 @@ class FastDetectGPTEngine(BaseEngine):
                 description=self.description,
             )
 
-        if outputs["logits"] is None or outputs["n_tokens"] < 10:
+        if outputs["n_tokens"] < 10:
             return EngineResult(
                 engine_name=self.name,
                 score=0.0,
@@ -48,23 +46,8 @@ class FastDetectGPTEngine(BaseEngine):
                 description=self.description,
             )
 
-        logits = outputs["logits"]
-        input_ids = outputs["input_ids"]
         n_tokens = outputs["n_tokens"]
-
-        pred_logits = logits[0, :-1]
-        log_probs = torch.log_softmax(pred_logits, dim=-1)
-        probs = torch.softmax(pred_logits, dim=-1)
-        actual_tokens = input_ids[0, 1:]
-
-        actual_lp = log_probs.gather(1, actual_tokens.unsqueeze(1)).squeeze()
-        expected_lp = (probs * log_probs).sum(dim=-1)
-        expected_lp_sq = (probs * log_probs**2).sum(dim=-1)
-        variance = (expected_lp_sq - expected_lp**2).clamp(min=1e-10)
-        std = torch.sqrt(variance)
-
-        curvature = (actual_lp - expected_lp) / std
-        mean_curvature = curvature.mean().item()
+        mean_curvature = outputs["curvature"].mean().item()
 
         # GPT-2 Medium: AI text curvature ~0.15-0.35, human text ~-0.3 to 0.05
         if mean_curvature >= 0.30:
