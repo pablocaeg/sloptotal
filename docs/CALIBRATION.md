@@ -14,7 +14,7 @@ The file is written by three fit scripts and is never edited by hand. [`app/cali
 | `version` | all three | the date of the most recent fit |
 | `source` | all three | which scripts wrote the file |
 
-`version` and `source` are labels only. A different value, `CALIBRATION_VERSION` in `calibration.py`, is a hash of `calibration.json`, `calibration.py` and `language.py`. A cached report is reused only when it was scored under the same hash, so changing any of the three files rescores old texts.
+`version` and `source` are labels only. A different value, `CALIBRATION_VERSION` in `calibration.py`, is a hash of `calibration.json`, `calibration.py`, `language.py` and `engines/gpt2_cache.py`. A cached report is reused only when it was scored under the same hash, so reports from before GPT-2 sampled beyond the first 1,024 tokens are rescored.
 
 ## The English section
 

@@ -1,12 +1,11 @@
 import math
-import threading
 
 import torch
 from transformers import GPT2LMHeadModel, GPT2TokenizerFast
 
 from app.autoconfig import get_device
 from app.config import MODEL_REVISIONS
-from app.engines.base import BaseEngine
+from app.engines.base import BaseEngine, FairLock
 from app.model_pool import LOAD_LOCK as _load_lock
 from app.schemas import EngineResult, score_to_engine_verdict
 
@@ -15,7 +14,7 @@ _DISTIL_NAME = "distilgpt2"
 _DISTIL_REVISION = MODEL_REVISIONS[_DISTIL_NAME]
 _distil_model = None
 _distil_tokenizer = None
-_distil_lock = threading.Lock()
+_distil_lock = FairLock()
 
 
 def _load_distil_model():

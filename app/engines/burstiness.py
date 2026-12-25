@@ -1,11 +1,48 @@
 import math
 import re
 import statistics
-
-import torch
+from bisect import bisect_right
 
 from app.engines.base import BaseEngine
 from app.schemas import EngineResult, score_to_engine_verdict
+
+
+def sentence_perplexities(text: str, outputs: dict, minimum: int) -> list[float] | None:
+    sentences = re.split(r"(?<=[.!?])\s+", text)
+    sentences = [s.strip() for s in sentences if len(s.split()) >= 5]
+    if len(sentences) < minimum:
+        return None
+
+    losses = outputs["token_losses"]
+    ends = outputs["token_ends"]
+    if not ends:
+        # Preserve the calibrated single-window sentence lengths.
+        from app.engines.perplexity import _load_model
+
+        _, tokenizer = _load_model()
+
+    pps = []
+    char_offset = 0
+    end = 0
+    for sentence in sentences:
+        if ends:
+            # Find only the predictions in this sentence. A capped sample can
+            # skip whole sentences, so cumulative token counts no longer work.
+            pos = text.index(sentence, char_offset)
+            char_offset = pos + len(sentence)
+            start = bisect_right(ends, pos)
+            end = bisect_right(ends, char_offset)
+        else:
+            start = end
+            end = min(
+                start + len(tokenizer.encode(sentence, add_special_tokens=False)),
+                len(losses),
+            )
+        if end - start >= 4:
+            pps.append(math.exp(losses[start:end].mean().item()))
+        if end >= len(losses):
+            break
+    return pps
 
 
 class BurstinessEngine(BaseEngine):
@@ -39,7 +76,7 @@ class BurstinessEngine(BaseEngine):
                 description=self.description,
             )
 
-        if outputs["logits"] is None or outputs["n_tokens"] < 20:
+        if outputs["n_tokens"] < 20:
             return EngineResult(
                 engine_name=self.name,
                 score=0.0,
@@ -48,11 +85,8 @@ class BurstinessEngine(BaseEngine):
                 description=self.description,
             )
 
-        # Split text into sentences
-        sentences = re.split(r"(?<=[.!?])\s+", text)
-        sentences = [s.strip() for s in sentences if len(s.strip().split()) >= 5]
-
-        if len(sentences) < 5:
+        sentence_pps = sentence_perplexities(text, outputs, minimum=5)
+        if sentence_pps is None:
             return EngineResult(
                 engine_name=self.name,
                 score=0.0,
@@ -60,40 +94,6 @@ class BurstinessEngine(BaseEngine):
                 details="Not enough sentences for burstiness analysis.",
                 description=self.description,
             )
-
-        # Compute per-token cross-entropy from cached forward pass
-        logits = outputs["logits"]
-        input_ids = outputs["input_ids"]
-
-        log_probs = torch.log_softmax(logits[0, :-1], dim=-1)
-        actual_tokens = input_ids[0, 1:]
-        token_losses = -log_probs.gather(1, actual_tokens.unsqueeze(1)).squeeze()
-
-        # Map sentence boundaries to token positions using the tokenizer
-        from app.engines.perplexity import _load_model
-
-        _, tokenizer = _load_model()
-
-        # Tokenize each sentence to find its length in tokens
-        sentence_pps = []
-        token_offset = 0
-        full_token_count = token_losses.size(0)
-
-        for sent in sentences:
-            sent_tokens = tokenizer.encode(sent, add_special_tokens=False)
-            sent_len = len(sent_tokens)
-
-            if token_offset + sent_len > full_token_count:
-                sent_len = full_token_count - token_offset
-
-            if sent_len >= 4:
-                sent_losses = token_losses[token_offset : token_offset + sent_len]
-                mean_loss = sent_losses.mean().item()
-                sentence_pps.append(math.exp(mean_loss))
-
-            token_offset += sent_len
-            if token_offset >= full_token_count:
-                break
 
         if len(sentence_pps) < 4:
             return EngineResult(

@@ -17,12 +17,17 @@ from app.language import count_words, detect_language, is_unspaced
 
 _HERE = Path(__file__).parent
 _CALIBRATION = json.loads((_HERE / "calibration.json").read_text(encoding="utf-8"))
-# Fingerprint of everything that turns engine scores into the overall score;
-# a cached report is reused only when it was scored under the same one.
+# Invalidate reports when calibration changes or when the GPT-2 engines
+# sample different parts of the text (including old prefix-only scores).
 CALIBRATION_VERSION = hashlib.sha256(
     b"".join(
         (_HERE / name).read_bytes()
-        for name in ("calibration.json", "calibration.py", "language.py")
+        for name in (
+            "calibration.json",
+            "calibration.py",
+            "language.py",
+            "engines/gpt2_cache.py",
+        )
     )
 ).hexdigest()[:16]
 SHORT_TEXT_WORDS = 80
