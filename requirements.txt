@@ -26,6 +26,6 @@ pillow>=11.0,<14
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch>=2.2
 # The Chinese engine (Mike0307/ai-text-detector-zh-en) publishes only ONNX weights.
-onnxruntime>=1.20
+onnxruntime>=1.32.0
 transformers>=4.46,<6
 tokenizers>=0.21,<1
